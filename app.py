@@ -14,8 +14,10 @@ from engine import (
     compute_evidence_e02_cooling_weather,
     compute_evidence_e04_counterfactual,
     get_custom_window,
+    get_sample_csv_bytes,
     get_scenario_window,
     load_facility_data,
+    parse_uploaded_facility_csv,
     scan_top_anomalies,
 )
 
@@ -248,11 +250,14 @@ def render_paradox_kpis(df: pd.DataFrame, mode: str, target_ts: str, tariff: flo
         grid_cls = "alert" if abs(e1["grid_1h_delta_kw"]) > 150 else "info"
         load_cls = "alert" if abs(e1["facility_load_1h_delta_kw"]) > 100 else "ok"
 
+        temp_str = f"{e2['ambient_temp_c']} °C" if e2["ambient_temp_c"] is not None else "N/A"
+        irr_str = f"{e2['solar_irradiance_wm2']} W/m²" if e2["solar_irradiance_wm2"] is not None else "N/A"
+
         cards = [
             ("Utility Grid 1h Delta", f"{e1['grid_1h_delta_kw']:+.2f} kW", f"{e1['prior_grid_kw']} -> {e1['grid_kw']} kW", grid_cls),
             ("True Facility Load Delta", f"{e1['facility_load_1h_delta_kw']:+.2f} kW", f"Current Load: {e1['true_facility_load_kw']} kW", load_cls),
             ("Apparent Chiller COP", cop_str, f"Thermal {e2['cool_thermal_kw']} kW / Elec {e2['cool_elec_kw']} kW", cop_cls),
-            ("PV & Weather Context", f"{e1['pv_kw']:.1f} kW PV", f"{e2['ambient_temp_c']} °C | {e2['solar_irradiance_wm2']} W/m²", "warn"),
+            ("PV & Weather Context", f"{e1['pv_kw']:.1f} kW PV", f"{temp_str} | {irr_str}", "warn"),
         ]
 
     html_cards = "".join(
@@ -391,9 +396,12 @@ def render_evidence_ledger(ledger: Dict[str, Dict[str, Any]]) -> None:
 
 
 # ----------------------------------------------------------------------
-# INITIALIZE DATA & STATE
+# INITIALIZE BASE DATA & STATE
 # ----------------------------------------------------------------------
-df = cached_load_data()
+base_df = cached_load_data()
+df = base_df
+active_dataset_label = "HONDA R&D EUROPE (1H TELEMETRY)"
+active_dataset_key = "honda_default"
 
 if "active_mode" not in st.session_state:
     st.session_state.active_mode = "preset_1"
@@ -405,9 +413,11 @@ if "agent_instance" not in st.session_state:
     st.session_state.agent_instance = None
 if "active_api_key" not in st.session_state:
     st.session_state.active_api_key = _get_default_api_key()
+if "active_dataset_key" not in st.session_state:
+    st.session_state.active_dataset_key = "honda_default"
 
 # ----------------------------------------------------------------------
-# SIDEBAR: CONTROL PANEL & MULTIMODAL VISION INSPECTOR
+# SIDEBAR: CONTROL PANEL, CUSTOM CSV UPLOADER & MULTIMODAL VISION
 # ----------------------------------------------------------------------
 with st.sidebar:
     st.markdown("### WATTTRACE CONSOLE")
@@ -422,20 +432,49 @@ with st.sidebar:
     )
     effective_api_key = override_key.strip() if override_key.strip() else _get_default_api_key()
 
-    if effective_api_key != st.session_state.active_api_key or st.session_state.agent_instance is None:
-        st.session_state.active_api_key = effective_api_key
-        st.session_state.agent_instance = WattTraceAgent(df, api_key=effective_api_key)
-
     tariff_usd = st.number_input("Utility Tariff (USD / kWh)", min_value=0.01, max_value=2.00, value=0.15, step=0.01)
+
+    st.divider()
+    st.markdown("**Custom Facility Telemetry (CSV)**")
+    st.download_button(
+        label="Download Sample CSV Template",
+        data=get_sample_csv_bytes(),
+        file_name="watttrace_sample_telemetry.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+    uploaded_csv = st.file_uploader("Upload Your Facility CSV", type=["csv"])
+    if uploaded_csv is not None:
+        try:
+            custom_df = parse_uploaded_facility_csv(uploaded_csv)
+            df = custom_df
+            active_dataset_key = f"csv::{uploaded_csv.name}::{len(custom_df)}"
+            active_dataset_label = f"CUSTOM UPLOAD: {uploaded_csv.name.upper()}"
+            st.success(f"Loaded {len(custom_df)} intervals from {uploaded_csv.name}")
+        except Exception as csv_err:
+            st.error(f"CSV Format Error: {csv_err}")
+
+    # Re-initialize agent whenever API key or active dataset changes
+    dataset_changed = active_dataset_key != st.session_state.active_dataset_key
+    key_changed = effective_api_key != st.session_state.active_api_key
+
+    if dataset_changed or key_changed or st.session_state.agent_instance is None:
+        st.session_state.active_api_key = effective_api_key
+        st.session_state.active_dataset_key = active_dataset_key
+        st.session_state.agent_instance = WattTraceAgent(df, api_key=effective_api_key)
+        if dataset_changed:
+            st.session_state.last_result = None
+            st.session_state.chat_history = []
+            st.session_state.active_mode = "custom_scan" if active_dataset_key != "honda_default" else "preset_1"
 
     st.divider()
     st.markdown("**Integrated Gemini APIs (4 / 4)**")
     st.markdown(
         """
-        1. `Chat + AFC` — Autonomous Tool Routing
-        2. `Response Schema` — Audit Certificate JSON
-        3. `Embeddings` — ASHRAE Rule Matching `[E03]`
-        4. `Multimodal Vision` — Artifact Inspector
+1. `Chat + AFC` — Autonomous Tool Routing
+2. `Response Schema` — Audit Certificate JSON
+3. `Embeddings` — ASHRAE Rule Matching `[E03]`
+4. `Multimodal Vision` — Artifact Inspector
         """
     )
 
@@ -445,7 +484,10 @@ with st.sidebar:
     vision_note = st.text_input("Inspection Directive", placeholder="Cross-check meter with active telemetry")
     if uploaded_img is not None and st.button("Run Vision Cross-Check", use_container_width=True):
         with st.spinner("Analyzing visual artifact against telemetry ledger..."):
-            ts_ctx = SCENARIO_PRESETS.get(st.session_state.active_mode, {}).get("target_timestamp", "2022-05-15 12:00:00+00:00")
+            ts_ctx = (
+                SCENARIO_PRESETS.get(st.session_state.active_mode, {}).get("target_timestamp")
+                or str(df["timestamp"].iloc[-1])
+            )
             st.session_state.vision_report = st.session_state.agent_instance.analyze_uploaded_image(
                 image_bytes=uploaded_img.getvalue(),
                 mime_type=uploaded_img.type or "image/png",
@@ -459,16 +501,19 @@ with st.sidebar:
 # ----------------------------------------------------------------------
 # TOP HEADER & 5-STAGE ARCHITECTURE BAR
 # ----------------------------------------------------------------------
+min_date_str = str(df["timestamp"].min().date())
+max_date_str = str(df["timestamp"].max().date())
+
 st.markdown(
-    """
+    f"""
     <div class="wt-header">
         <div>
             <div class="wt-brand">WATTTRACE</div>
             <div class="wt-sub">Autonomous Industrial Energy Forensics &amp; Counterfactual Simulation</div>
         </div>
         <div class="wt-meta">
-            FACILITY: HONDA R&amp;D EUROPE (1H TELEMETRY)<br/>
-            VERIFIED WINDOW: 2020–2023 (35,063 HOURS)
+            FACILITY: {active_dataset_label}<br/>
+            ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
         </div>
     </div>
     """,
@@ -480,21 +525,27 @@ render_pipeline_bar(has_result=(st.session_state.last_result is not None), mode=
 # ----------------------------------------------------------------------
 # MODE SELECTOR (3 PRESETS + LIVE ANOMALY SCANNER FOR ANY DATE)
 # ----------------------------------------------------------------------
-st.markdown('<div class="section-label">SELECT INCIDENT SCENARIO OR LIVE ANOMALY SCANNER</div>', unsafe_allow_html=True)
-c1, c2, c3, c4 = st.columns(4)
-mode_buttons = [
-    (c1, "preset_1", SCENARIO_PRESETS["preset_1"]["title"]),
-    (c2, "preset_2", SCENARIO_PRESETS["preset_2"]["title"]),
-    (c3, "preset_3", SCENARIO_PRESETS["preset_3"]["title"]),
-    (c4, "custom_scan", "4. Live Scanner (Any Date)"),
-]
-for col, m_key, label in mode_buttons:
-    with col:
-        if st.button(label, type="primary" if st.session_state.active_mode == m_key else "secondary", use_container_width=True):
-            st.session_state.active_mode = m_key
-            st.session_state.last_result = None
-            st.session_state.chat_history = []
-            st.rerun()
+is_custom_csv = active_dataset_key != "honda_default"
+
+if is_custom_csv:
+    st.session_state.active_mode = "custom_scan"
+    st.info("Custom facility CSV active. Use the Live Anomaly Scanner below to audit auto-detected events or any custom timestamp. Clear the CSV in the sidebar to return to Honda R&D presets.")
+else:
+    st.markdown('<div class="section-label">SELECT INCIDENT SCENARIO OR LIVE ANOMALY SCANNER</div>', unsafe_allow_html=True)
+    c1, c2, c3, c4 = st.columns(4)
+    mode_buttons = [
+        (c1, "preset_1", SCENARIO_PRESETS["preset_1"]["title"]),
+        (c2, "preset_2", SCENARIO_PRESETS["preset_2"]["title"]),
+        (c3, "preset_3", SCENARIO_PRESETS["preset_3"]["title"]),
+        (c4, "custom_scan", "4. Live Scanner (Any Date)"),
+    ]
+    for col, m_key, label in mode_buttons:
+        with col:
+            if st.button(label, type="primary" if st.session_state.active_mode == m_key else "secondary", use_container_width=True):
+                st.session_state.active_mode = m_key
+                st.session_state.last_result = None
+                st.session_state.chat_history = []
+                st.rerun()
 
 # Resolve active timestamp, window, and default prompt
 if st.session_state.active_mode == "custom_scan":
@@ -502,23 +553,21 @@ if st.session_state.active_mode == "custom_scan":
     scan_col1, scan_col2 = st.columns([2.2, 1.3])
     with scan_col1:
         selected_anom_label = st.selectbox(
-            "Auto-Detected High-Severity Anomalies (2020–2023)",
+            "Auto-Detected High-Severity Anomalies",
             options=[a["label"] for a in anomalies],
         )
         selected_anom = next(a for a in anomalies if a["label"] == selected_anom_label)
     with scan_col2:
         use_manual = st.checkbox("Override with custom UTC date/hour", value=False)
         if use_manual:
+            min_d = df["timestamp"].min().date()
+            max_d = df["timestamp"].max().date()
+            default_d = datetime.date(2022, 5, 11) if (min_d <= datetime.date(2022, 5, 11) <= max_d) else max_d
             d_col, h_col = st.columns(2)
             with d_col:
-                picked_date = st.date_input(
-                    "UTC Date",
-                    value=datetime.date(2022, 5, 11),
-                    min_value=datetime.date(2020, 1, 1),
-                    max_value=datetime.date(2023, 12, 31),
-                )
+                picked_date = st.date_input("UTC Date", value=default_d, min_value=min_d, max_value=max_d)
             with h_col:
-                picked_hour = st.number_input("UTC Hour", min_value=0, max_value=23, value=10, step=1)
+                picked_hour = st.number_input("UTC Hour", min_value=0, max_value=23, value=12, step=1)
             active_ts = f"{picked_date.isoformat()} {picked_hour:02d}:00:00+00:00"
             default_prompt = (
                 f"Perform a full forensic power balance and thermodynamic cooling audit at {active_ts}. "
