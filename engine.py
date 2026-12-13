@@ -176,7 +176,8 @@ def scan_top_anomalies(df: pd.DataFrame) -> List[Dict[str, str]]:
             "timestamp": ts_str,
             "prompt": f"Investigate the +{r['load_delta_kw']:.1f} kW true facility load surge at {ts_str}. Determine if HVAC or non-cooling systems drove it and note any sub-metering limits.",
         })
-if not results and len(df) > 0:
+
+    if not results and len(df) > 0:
         peak_idx = int(df["grid_delta_kw"].abs().idxmax())
         r = df.loc[peak_idx]
         ts_str = str(r["timestamp"])
@@ -185,6 +186,7 @@ if not results and len(df) > 0:
             "timestamp": ts_str,
             "prompt": f"Perform a full forensic power balance and cooling audit at {ts_str}.",
         })
+
     return results
 
 
@@ -316,7 +318,9 @@ def compute_evidence_e04_counterfactual(
         "anomalous_weekly_kwh": anomalous_total_kwh,
         "post_intervention_weekly_kwh": post_intervention_total_kwh,
     }
-    def parse_uploaded_facility_csv(file_obj) -> pd.DataFrame:
+
+
+def parse_uploaded_facility_csv(file_obj) -> pd.DataFrame:
     """
     Parses a user-uploaded facility telemetry CSV into the standard WattTrace physics schema.
     Required columns: timestamp, grid_kw. Optional: pv_kw, chp_kw, cool_thermal_kw, cool_elec_kw, temp_c, solar_irradiance.
@@ -381,4 +385,3 @@ def get_sample_csv_bytes() -> bytes:
             }
         )
     return pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
-    
