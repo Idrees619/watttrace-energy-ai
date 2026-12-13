@@ -391,47 +391,33 @@ def compute_evidence_e01_power_balance(df: pd.DataFrame, timestamp_str: str) -> 
     }
 
 
-def compute_evidence_e02_cooling_weather(df: pd.DataFrame, timestamp_str: str) -> Dict[str, Any]:
-    idx, row, match_error_min = _resolve_nearest_row(df, timestamp_str)
-    prev_row = df.loc[idx - 1] if idx > 0 else None
-    dq = get_dataset_quality_report(df)
-    nominal_dt = float(dq.get("nominal_interval_hours", 1.0))
-
-    time_gap_hours: Optional[float] = None
-    if prev_row is not None:
-        time_gap_hours = round(float((row["timestamp"] - prev_row["timestamp"]).total_seconds() / 3600.0), 4)
-    is_irregular_gap = bool(time_gap_hours is not None and abs(time_gap_hours - nominal_dt) > 0.05)
-
-    cool_therm = _safe_round(row["cool_thermal_kw"])
-    cool_elec = _safe_round(row["cool_elec_kw"])
-    prev_cool_therm = _safe_round(prev_row["cool_thermal_kw"]) if prev_row is not None else None
-    prev_cool_elec = _safe_round(prev_row["cool_elec_kw"]) if prev_row is not None else None
-
-    cool_therm_delta = (
-        round(cool_therm - prev_cool_therm, 2)
-        if (cool_therm is not None and prev_cool_therm is not None and not is_irregular_gap)
-        else None
-    )
-    cool_elec_delta = (
-        round(cool_elec - prev_cool_elec, 2)
-        if (cool_elec is not None and prev_cool_elec is not None and not is_irregular_gap)
-        else None
-    )
-
-    cop_rounded = _safe_round(row["apparent_cop"])
-    temp_c = _safe_round(row["temp_c"])
-    solar_wm2 = _safe_round(row["solar_irradiance"])
-
-    # Strictly consistent, non-overlapping COP classification bands
+# Strictly consistent, non-overlapping COP classification bands
     differential_causes: List[str] = []
+    observability_limitation: Optional[str] = None
+
     if cool_therm is None or cool_elec is None:
         thermo_status = "MISSING_COOLING_TELEMETRY"
-        differential_causes = ["Thermal or compressor electrical channel missing at this interval."]
+        observability_limitation = "Thermal or compressor electrical channel is missing at this interval."
+        differential_causes = ["Missing thermal or electrical measurement in dataset."]
     elif cool_elec <= 1.0:
         thermo_status = "CHILLER_IDLE_OR_LOW_ELECTRIC_LOAD"
-        differential_causes = ["Compressor electric power <= 1.0 kW; COP ratio is ill-conditioned."]
+        observability_limitation = "Compressor electric power <= 1.0 kW; COP ratio is ill-conditioned."
+        differential_causes = ["Chiller idle or minimal auxiliary standby load."]
+    elif abs(cool_therm) < 1e-6:
+        thermo_status = "ZERO_THERMAL_WITH_ACTIVE_ELECTRIC_UNRESOLVED"
+        observability_limitation = (
+            "Aggregated 1h telemetry cannot distinguish confirmed zero cooling output (with standby/auxiliary "
+            "electrical draw) from missing, zero-filled, or low-flow-clipped thermal measurements."
+        )
+        differential_causes = [
+            "Confirmed zero thermal output with active standby/auxiliary draw (pumps, controls, or crankcase heaters).",
+            "Missing, zero-filled, or invalid thermal measurement indistinguishable from true zero in 1h data.",
+            "Possible thermal flow-meter deadband, low-flow cutoff, or logging dropout.",
+            "Insufficient evidence to confirm either a sensor fault or mechanical chiller failure.",
+        ]
     elif cop_rounded is None:
         thermo_status = "INSUFFICIENT_EVIDENCE"
+        observability_limitation = "Apparent COP could not be computed from available telemetry."
     elif cop_rounded < 0.0 or cop_rounded > 15.0:
         thermo_status = "THERMODYNAMIC_MEASUREMENT_INCONSISTENCY"
         differential_causes = [
@@ -449,7 +435,7 @@ def compute_evidence_e02_cooling_weather(df: pd.DataFrame, timestamp_str: str) -
             "Early fouling, refrigerant charge drift, or minor meter calibration offset.",
         ]
     else:
-        # 0.0 <= COP < 1.5 OR 8.0 < COP <= 15.0
+        # 0.0 < COP < 1.5 OR 8.0 < COP <= 15.0
         thermo_status = "PHYSICALLY_SUSPICIOUS_ANOMALY"
         differential_causes = [
             "Possible sensor drift, scaling offset, or auxiliary load exclusion.",
@@ -475,6 +461,7 @@ def compute_evidence_e02_cooling_weather(df: pd.DataFrame, timestamp_str: str) -
         "solar_irradiance_wm2": solar_wm2,
         "is_nighttime": bool(solar_wm2 is not None and solar_wm2 <= 1.0),
         "thermodynamic_verdict": thermo_status,
+        "observability_limitation": observability_limitation,
         "differential_causes": differential_causes,
     }
 
