@@ -24,53 +24,13 @@ from engine import (
 )
 
 
-def _create_brand_favicon() -> Image.Image:
-    """Generates a crisp custom WattTrace favicon in memory (no external file needed)."""
-    size = 128
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([4, 4, 124, 124], radius=28, fill="#09111E", outline="#38BDF8", width=5)
-    draw.ellipse([26, 26, 92, 92], outline="#38BDF8", width=6)
-    draw.line([83, 83, 106, 106], fill="#10B981", width=8)
-    bolt = [(62, 38), (47, 61), (60, 61), (53, 82), (73, 57), (60, 57)]
-    draw.polygon(bolt, fill="#10B981")
-    return img
-
-
-BRAND_LOGO_SVG = """
-<svg width="46" height="46" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">
-  <defs>
-    <linearGradient id="wtBg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#082F49"/>
-    </linearGradient>
-    <linearGradient id="wtAccent" x1="12" y1="10" x2="38" y2="38" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-  </defs>
-  <rect x="1.5" y="1.5" width="45" height="45" rx="11" fill="url(#wtBg)" stroke="url(#wtAccent)" stroke-width="2"/>
-  <circle cx="22" cy="22" r="11.5" stroke="#38BDF8" stroke-width="2.4"/>
-  <line x1="30.5" y1="30.5" x2="39" y2="39" stroke="#10B981" stroke-width="3.4" stroke-linecap="round"/>
-  <path d="M23.5 13.5L17.5 22.5H22.5L20.5 30.5L27.5 21H22.5L23.5 13.5Z" fill="#10B981"/>
-</svg>
-"""
-
-SIDEBAR_LOGO_SVG = """
-<svg width="38" height="38" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">
-  <rect x="1.5" y="1.5" width="45" height="45" rx="11" fill="#0B1324" stroke="#38BDF8" stroke-width="2"/>
-  <circle cx="22" cy="22" r="11" stroke="#38BDF8" stroke-width="2.4"/>
-  <line x1="30.5" y1="30.5" x2="38.5" y2="38.5" stroke="#10B981" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M23.5 13.5L17.5 22.5H22.5L20.5 30.5L27.5 21H22.5L23.5 13.5Z" fill="#10B981"/>
-</svg>
-"""
-
+LOGO_PATH = "watttrace_logo.png"
 # ----------------------------------------------------------------------
 # PAGE CONFIG & INDUSTRIAL SCADA DESIGN SYSTEM
 # ----------------------------------------------------------------------
 st.set_page_config(
     page_title="WattTrace | Industrial Energy Forensics",
-    page_icon=_create_brand_favicon(),
+    page_icon=LOGO_PATH,
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -614,18 +574,9 @@ if "active_dataset_key" not in st.session_state:
 # SIDEBAR: BRAND IDENTITY, CONTROL PANEL, CSV UPLOADER & MULTIMODAL VISION
 # ----------------------------------------------------------------------
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div class="sb-brand-card">
-            {SIDEBAR_LOGO_SVG}
-            <div>
-                <div class="sb-brand-title">WATTTRACE</div>
-                <div class="sb-brand-sub">Industrial Energy Forensics</div>
-            </div>
-        </div>
-        <div class="gemini-pill">✦ Powered by Google Gemini</div>
-        """,
-        unsafe_allow_html=True,
+    st.image(LOGO_PATH, use_container_width=True)
+    st.markdown('<div class="gemini-pill">✦ Powered by Google Gemini</div>', unsafe_allow_html=True)
+    st.divider()
     )
     st.divider()
 
@@ -709,24 +660,19 @@ with st.sidebar:
 min_date_str = str(df["timestamp"].min().date())
 max_date_str = str(df["timestamp"].max().date())
 
-st.markdown(
-    f"""
-    <div class="wt-header">
-        <div class="wt-title-group">
-            {BRAND_LOGO_SVG}
-            <div>
-                <div class="wt-brand">WATTTRACE</div>
-                <div class="wt-sub">Autonomous Industrial Energy Forensics &amp; Counterfactual Simulation</div>
-            </div>
-        </div>
-        <div class="wt-meta">
+h_logo, h_meta = st.columns([1.4, 3.6])
+with h_logo:
+    st.image(LOGO_PATH, use_container_width=True)
+with h_meta:
+    st.markdown(
+        f"""
+        <div class="wt-meta" style="margin-top:8px;">
             <span class="live-dot"></span>FACILITY: {active_dataset_label}<br/>
             ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
         </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+        """,
+        unsafe_allow_html=True,
+    )
 
 render_pipeline_bar(has_result=(st.session_state.last_result is not None), mode=st.session_state.active_mode)
 
