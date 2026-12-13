@@ -2,7 +2,9 @@ import datetime
 import json
 import os
 from typing import Any, Dict
+
 import pandas as pd
+from PIL import Image, ImageDraw
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
@@ -21,11 +23,54 @@ from engine import (
     scan_top_anomalies,
 )
 
+
+def _create_brand_favicon() -> Image.Image:
+    """Generates a crisp custom WattTrace favicon in memory (no external file needed)."""
+    size = 128
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([4, 4, 124, 124], radius=28, fill="#09111E", outline="#38BDF8", width=5)
+    draw.ellipse([26, 26, 92, 92], outline="#38BDF8", width=6)
+    draw.line([83, 83, 106, 106], fill="#10B981", width=8)
+    bolt = [(62, 38), (47, 61), (60, 61), (53, 82), (73, 57), (60, 57)]
+    draw.polygon(bolt, fill="#10B981")
+    return img
+
+
+BRAND_LOGO_SVG = """
+<svg width="46" height="46" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">
+  <defs>
+    <linearGradient id="wtBg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#082F49"/>
+    </linearGradient>
+    <linearGradient id="wtAccent" x1="12" y1="10" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="45" height="45" rx="11" fill="url(#wtBg)" stroke="url(#wtAccent)" stroke-width="2"/>
+  <circle cx="22" cy="22" r="11.5" stroke="#38BDF8" stroke-width="2.4"/>
+  <line x1="30.5" y1="30.5" x2="39" y2="39" stroke="#10B981" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M23.5 13.5L17.5 22.5H22.5L20.5 30.5L27.5 21H22.5L23.5 13.5Z" fill="#10B981"/>
+</svg>
+"""
+
+SIDEBAR_LOGO_SVG = """
+<svg width="38" height="38" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0;">
+  <rect x="1.5" y="1.5" width="45" height="45" rx="11" fill="#0B1324" stroke="#38BDF8" stroke-width="2"/>
+  <circle cx="22" cy="22" r="11" stroke="#38BDF8" stroke-width="2.4"/>
+  <line x1="30.5" y1="30.5" x2="38.5" y2="38.5" stroke="#10B981" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M23.5 13.5L17.5 22.5H22.5L20.5 30.5L27.5 21H22.5L23.5 13.5Z" fill="#10B981"/>
+</svg>
+"""
+
 # ----------------------------------------------------------------------
 # PAGE CONFIG & INDUSTRIAL SCADA DESIGN SYSTEM
 # ----------------------------------------------------------------------
 st.set_page_config(
     page_title="WattTrace | Industrial Energy Forensics",
+    page_icon=_create_brand_favicon(),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -33,158 +78,287 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
     html, body, [class*="css"] {
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    .block-container {
-        padding-top: 3.0rem;
-        padding-bottom: 2.5rem;
+
+    /* Subtle dark SCADA grid backdrop */
+    .stApp {
+        background-color: #060B14;
+        background-image:
+            radial-gradient(circle at 15% 0%, rgba(14, 165, 233, 0.08) 0%, transparent 42%),
+            radial-gradient(circle at 85% 5%, rgba(16, 185, 129, 0.06) 0%, transparent 38%),
+            linear-gradient(rgba(30, 41, 59, 0.22) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(30, 41, 59, 0.22) 1px, transparent 1px);
+        background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
     }
+
+    section[data-testid="stSidebar"] {
+        background-color: #09101D;
+        border-right: 1px solid #1E293B;
+    }
+
+    .block-container {
+        padding-top: 2.2rem;
+        padding-bottom: 2.5rem;
+        max-width: 1440px;
+    }
+
+    /* Sidebar Brand Lockup */
+    .sb-brand-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 4px 0 12px 0;
+    }
+    .sb-brand-title {
+        font-size: 1.22rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        color: #F8FAFC;
+        line-height: 1.1;
+    }
+    .sb-brand-sub {
+        font-size: 0.74rem;
+        color: #94A3B8;
+        margin-top: 3px;
+    }
+    .gemini-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.70rem;
+        font-weight: 600;
+        color: #7DD3FC;
+        background: linear-gradient(90deg, rgba(14,165,233,0.14), rgba(16,185,129,0.12));
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        margin-bottom: 6px;
+    }
+
+    /* Executive Hero Banner */
     .wt-header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        background-color: #0b1220;
-        border: 1px solid #1e293b;
-        border-left: 4px solid #0ea5e9;
-        border-radius: 8px;
+        flex-wrap: wrap;
+        gap: 16px;
+        background: linear-gradient(135deg, #0B1324 0%, #0E1B33 60%, #091728 100%);
+        border: 1px solid #1E293B;
+        border-left: 4px solid #0EA5E9;
+        border-radius: 10px;
         padding: 18px 24px;
         margin-bottom: 18px;
+        box-shadow: 0 10px 28px -12px rgba(2, 6, 23, 0.85);
+    }
+    .wt-title-group {
+        display: flex;
+        align-items: center;
+        gap: 16px;
     }
     .wt-brand {
-        font-size: 1.85rem;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #f8fafc;
+        font-size: 1.75rem;
+        font-weight: 800;
+        letter-spacing: 0.05em;
+        color: #F8FAFC;
         margin: 0;
+        line-height: 1.1;
     }
     .wt-sub {
-        font-size: 0.90rem;
-        color: #94a3b8;
-        margin-top: 4px;
+        font-size: 0.88rem;
+        color: #94A3B8;
+        margin-top: 5px;
     }
     .wt-meta {
         font-family: 'JetBrains Mono', monospace;
-        font-size: 0.78rem;
-        color: #7dd3fc;
+        font-size: 0.76rem;
+        color: #7DD3FC;
         text-align: right;
-        line-height: 1.5;
+        line-height: 1.65;
+        background: rgba(15, 23, 42, 0.65);
+        border: 1px solid #1E293B;
+        padding: 8px 14px;
+        border-radius: 8px;
     }
+    .live-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background-color: #10B981;
+        box-shadow: 0 0 8px #10B981;
+        margin-right: 6px;
+    }
+
+    /* 5-Stage Pipeline Stepper */
     .pipeline-bar {
         display: grid;
         grid-template-columns: repeat(5, 1fr);
-        gap: 8px;
+        gap: 10px;
         margin-bottom: 20px;
     }
     .pipe-step {
-        background-color: #0f172a;
-        border: 1px solid #1e293b;
-        border-radius: 6px;
-        padding: 10px 12px;
+        background: linear-gradient(180deg, #0F172A 0%, #0B1220 100%);
+        border: 1px solid #1E293B;
+        border-radius: 8px;
+        padding: 11px 12px;
         text-align: center;
+        transition: all 0.2s ease;
     }
-    .pipe-step.active { border-color: #0ea5e9; background-color: #0c1f33; }
-    .pipe-step.done { border-color: #10b981; background-color: #07221b; }
+    .pipe-step.active {
+        border-color: #0EA5E9;
+        background: linear-gradient(180deg, #0D253F 0%, #0A192F 100%);
+        box-shadow: 0 0 18px -4px rgba(14, 165, 233, 0.35);
+    }
+    .pipe-step.done {
+        border-color: #10B981;
+        background: linear-gradient(180deg, #082920 0%, #061D17 100%);
+    }
     .pipe-num {
         font-family: 'JetBrains Mono', monospace;
-        font-size: 0.70rem;
-        color: #64748b;
+        font-size: 0.68rem;
+        color: #64748B;
         text-transform: uppercase;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.09em;
     }
-    .pipe-title { font-size: 0.86rem; font-weight: 600; color: #e2e8f0; margin-top: 2px; }
+    .pipe-step.active .pipe-num { color: #38BDF8; }
+    .pipe-step.done .pipe-num { color: #34D399; }
+    .pipe-title {
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #E2E8F0;
+        margin-top: 3px;
+    }
+
+    /* Telemetry KPI Cards */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 12px;
+        gap: 14px;
         margin: 14px 0 18px 0;
     }
     .kpi-box {
-        background-color: #0f172a;
-        border: 1px solid #1e293b;
+        background: linear-gradient(180deg, #0F172A 0%, #0B1220 100%);
+        border: 1px solid #1E293B;
         border-top: 3px solid #334155;
-        border-radius: 6px;
-        padding: 12px 14px;
+        border-radius: 8px;
+        padding: 14px 16px;
+        box-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.75);
     }
-    .kpi-box.alert { border-top-color: #ef4444; }
-    .kpi-box.ok { border-top-color: #10b981; }
-    .kpi-box.warn { border-top-color: #f59e0b; }
-    .kpi-box.info { border-top-color: #0ea5e9; }
+    .kpi-box.alert { border-top-color: #EF4444; background: linear-gradient(180deg, rgba(239,68,68,0.07) 0%, #0B1220 100%); }
+    .kpi-box.ok { border-top-color: #10B981; background: linear-gradient(180deg, rgba(16,185,129,0.07) 0%, #0B1220 100%); }
+    .kpi-box.warn { border-top-color: #F59E0B; background: linear-gradient(180deg, rgba(245,158,11,0.07) 0%, #0B1220 100%); }
+    .kpi-box.info { border-top-color: #0EA5E9; background: linear-gradient(180deg, rgba(14,165,233,0.07) 0%, #0B1220 100%); }
     .kpi-label {
-        font-size: 0.74rem;
+        font-size: 0.72rem;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: #94a3b8;
+        letter-spacing: 0.07em;
+        color: #94A3B8;
         font-weight: 600;
     }
     .kpi-val {
         font-family: 'JetBrains Mono', monospace;
-        font-size: 1.40rem;
+        font-variant-numeric: tabular-nums;
+        font-size: 1.45rem;
         font-weight: 700;
-        color: #f8fafc;
-        margin-top: 4px;
+        color: #F8FAFC;
+        margin-top: 5px;
     }
-    .kpi-note { font-size: 0.76rem; color: #94a3b8; margin-top: 4px; }
+    .kpi-note {
+        font-size: 0.76rem;
+        color: #94A3B8;
+        margin-top: 5px;
+    }
+
+    /* Certified Forensic Audit Certificate */
     .cert-panel {
-        background-color: #0b1220;
-        border: 1px solid #1e293b;
-        border-left: 4px solid #0ea5e9;
-        border-radius: 6px;
-        padding: 20px 24px;
-        margin-bottom: 14px;
+        background: linear-gradient(135deg, #0B1324 0%, #0F172A 100%);
+        border: 1px solid #1E293B;
+        border-left: 5px solid #0EA5E9;
+        border-radius: 10px;
+        padding: 22px 26px;
+        margin-bottom: 16px;
+        box-shadow: 0 12px 30px -14px rgba(2, 6, 23, 0.9);
     }
-    .cert-panel.fault-sensor { border-left-color: #f59e0b; }
-    .cert-panel.fault-pv { border-left-color: #10b981; }
-    .cert-panel.fault-excess { border-left-color: #ef4444; }
+    .cert-panel.fault-sensor { border-left-color: #F59E0B; }
+    .cert-panel.fault-pv { border-left-color: #10B981; }
+    .cert-panel.fault-excess { border-left-color: #EF4444; }
+    .cert-top-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+    }
+    .cert-seal {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.70rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: #34D399;
+        background: rgba(16, 185, 129, 0.1);
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        padding: 3px 10px;
+        border-radius: 999px;
+    }
     .tag {
         display: inline-block;
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.72rem;
         font-weight: 700;
-        padding: 3px 8px;
-        border-radius: 4px;
+        padding: 3px 9px;
+        border-radius: 5px;
         margin-right: 8px;
         letter-spacing: 0.04em;
     }
-    .tag-fault { background: #1e293b; color: #38bdf8; border: 1px solid #334155; }
-    .tag-conf { background: #064e3b; color: #6ee7b7; border: 1px solid #047857; }
-    .tag-model { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; }
-    .tag-ev { background: #0f2942; color: #7dd3fc; border: 1px solid #0284c7; }
+    .tag-fault { background: #1E293B; color: #38BDF8; border: 1px solid #334155; }
+    .tag-conf { background: #064E3B; color: #6EE7B7; border: 1px solid #047857; }
+    .tag-model { background: #1E293B; color: #CBD5E1; border: 1px solid #334155; }
+    .tag-ev { background: #0F2942; color: #7DD3FC; border: 1px solid #0284C7; }
+
+    /* Evidence Ledger Cards */
     .ev-card {
-        background-color: #0f172a;
-        border: 1px solid #1e293b;
-        border-radius: 6px;
-        padding: 12px 14px;
+        background-color: #0B1220;
+        border: 1px solid #1E293B;
+        border-left: 3px solid #38BDF8;
+        border-radius: 8px;
+        padding: 13px 15px;
         margin-bottom: 10px;
     }
     .ev-head {
         font-family: 'JetBrains Mono', monospace;
-        font-size: 0.80rem;
+        font-size: 0.78rem;
         font-weight: 700;
-        color: #38bdf8;
-        margin-bottom: 6px;
+        color: #38BDF8;
+        margin-bottom: 8px;
+        letter-spacing: 0.04em;
     }
     .ev-row {
         display: flex;
         justify-content: space-between;
         font-size: 0.82rem;
-        padding: 3px 0;
-        border-bottom: 1px solid #1e293b;
-        color: #cbd5e1;
+        padding: 4px 0;
+        border-bottom: 1px solid rgba(30, 41, 59, 0.8);
+        color: #CBD5E1;
     }
     .ev-row:last-child { border-bottom: none; }
-    .ev-k { color: #94a3b8; }
-    .ev-v { font-family: 'JetBrains Mono', monospace; color: #f8fafc; font-weight: 500; }
+    .ev-k { color: #94A3B8; }
+    .ev-v { font-family: 'JetBrains Mono', monospace; color: #F8FAFC; font-weight: 600; }
+
     .section-label {
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.74rem;
+        font-weight: 600;
         text-transform: uppercase;
-        letter-spacing: 0.09em;
-        color: #64748b;
-        margin-bottom: 6px;
-        margin-top: 8px;
+        letter-spacing: 0.10em;
+        color: #7DD3FC;
+        margin-bottom: 8px;
+        margin-top: 10px;
     }
     </style>
     """,
@@ -274,7 +448,7 @@ def build_telemetry_charts(window_df: pd.DataFrame, target_ts_str: str, mode: st
         rows=2,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.11,
+        vertical_spacing=0.14,
         subplot_titles=(
             "Electrical Power Balance — Utility Grid vs. True Facility Load & Solar PV (kW)",
             "Thermodynamic Cooling Audit — Thermal Output (kW) vs. Compressor Electric (kW) & Apparent COP",
@@ -282,34 +456,51 @@ def build_telemetry_charts(window_df: pd.DataFrame, target_ts_str: str, mode: st
         specs=[[{"secondary_y": False}], [{"secondary_y": True}]],
     )
 
-    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["grid_kw"], name="Utility Grid (kW)", line=dict(color="#ef4444", width=2.2)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["load_kw"], name="True Facility Load (kW)", line=dict(color="#38bdf8", width=2.6)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["pv_kw"], name="Solar PV (kW, negative = gen)", line=dict(color="#f59e0b", width=1.9, dash="dot")), row=1, col=1)
+    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["grid_kw"], name="Utility Grid (kW)", line=dict(color="#ef4444", width=2.3)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["load_kw"], name="True Facility Load (kW)", line=dict(color="#38bdf8", width=2.7)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["pv_kw"], name="Solar PV (kW, negative = gen)", line=dict(color="#f59e0b", width=2.0, dash="dot")), row=1, col=1)
 
     if mode == "preset_3" and "baseline_load_kw" in window_df.columns:
         fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["baseline_load_kw"], name="Clean Baseline Load (kW)", line=dict(color="#10b981", width=2, dash="dash")), row=1, col=1)
 
     fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["cool_thermal_kw"], name="Cooling Thermal Output (kW)", line=dict(color="#a78bfa", width=2.3)), row=2, col=1, secondary_y=False)
     fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["cool_elec_kw"], name="Compressor Electric (kW)", line=dict(color="#2dd4bf", width=2.0)), row=2, col=1, secondary_y=False)
-    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["apparent_cop"], name="Apparent COP", line=dict(color="#fb7185", width=1.9, dash="dashdot")), row=2, col=1, secondary_y=True)
+    fig.add_trace(go.Scatter(x=window_df["timestamp"], y=window_df["apparent_cop"], name="Apparent COP", line=dict(color="#fb7185", width=2.0, dash="dashdot")), row=2, col=1, secondary_y=True)
 
     if mode != "preset_3":
         x_ms = target_ts.timestamp() * 1000
-        fig.add_vline(x=x_ms, line_width=1.8, line_dash="dash", line_color="#facc15", annotation_text="Event Timestamp", annotation_position="top right")
+        fig.add_vline(
+            x=x_ms,
+            line_width=1.8,
+            line_dash="dash",
+            line_color="#facc15",
+            annotation_text="Event Timestamp",
+            annotation_position="top right",
+            annotation_font=dict(color="#facc15", size=11),
+        )
 
     fig.update_layout(
-        height=520,
+        height=550,
         template="plotly_dark",
-        paper_bgcolor="#0b1220",
-        plot_bgcolor="#0f172a",
+        paper_bgcolor="#0B1324",
+        plot_bgcolor="#0F172A",
         hovermode="x unified",
-        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0),
-        margin=dict(l=40, r=40, t=65, b=28),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.06,
+            xanchor="left",
+            x=0,
+            bgcolor="rgba(15, 23, 42, 0.7)",
+            bordercolor="#1E293B",
+            borderwidth=1,
+        ),
+        margin=dict(l=45, r=45, t=92, b=30),
     )
-    fig.update_yaxes(title_text="Power (kW)", gridcolor="#1e293b", row=1, col=1)
-    fig.update_yaxes(title_text="Cooling (kW)", gridcolor="#1e293b", row=2, col=1, secondary_y=False)
+    fig.update_yaxes(title_text="Power (kW)", gridcolor="#1E293B", row=1, col=1)
+    fig.update_yaxes(title_text="Cooling (kW)", gridcolor="#1E293B", row=2, col=1, secondary_y=False)
     fig.update_yaxes(title_text="Apparent COP", showgrid=False, row=2, col=1, secondary_y=True)
-    fig.update_xaxes(gridcolor="#1e293b")
+    fig.update_xaxes(gridcolor="#1E293B")
     return fig
 
 
@@ -323,21 +514,24 @@ def render_certificate_panel(cert: Dict[str, Any], model_used: str) -> None:
     st.markdown(
         f"""
         <div class="cert-panel {panel_cls}">
-            <div style="margin-bottom: 10px;">
-                <span class="tag tag-fault">{fault}</span>
-                <span class="tag tag-conf">CONFIDENCE: {cert.get("confidence_pct", 0)}%</span>
-                <span class="tag tag-model">ENGINE: {model_used}</span>
+            <div class="cert-top-row">
+                <div>
+                    <span class="tag tag-fault">{fault}</span>
+                    <span class="tag tag-conf">CONFIDENCE: {cert.get("confidence_pct", 0)}%</span>
+                    <span class="tag tag-model">ENGINE: {model_used}</span>
+                </div>
+                <span class="cert-seal">✓ EVIDENCE-GROUNDED VERDICT</span>
             </div>
-            <div style="font-size: 1.22rem; font-weight: 700; color: #f8fafc; margin-bottom: 10px;">
+            <div style="font-size: 1.24rem; font-weight: 700; color: #F8FAFC; margin-bottom: 10px;">
                 {cert.get("diagnosis_title", "Forensic Audit Finding")}
             </div>
-            <div style="font-size: 0.92rem; line-height: 1.6; color: #cbd5e1; margin-bottom: 10px;">
-                <strong style="color:#f8fafc;">Physical Reasoning:</strong> {cert.get("physical_reasoning", "")}
+            <div style="font-size: 0.93rem; line-height: 1.62; color: #CBD5E1; margin-bottom: 10px;">
+                <strong style="color:#F8FAFC;">Physical Reasoning:</strong> {cert.get("physical_reasoning", "")}
             </div>
-            <div style="font-size: 0.92rem; line-height: 1.55; color: #7dd3fc; margin-bottom: 12px;">
-                <strong style="color:#bae6fd;">Recommended Engineering Action:</strong> {cert.get("recommended_action", "")}
+            <div style="font-size: 0.93rem; line-height: 1.55; color: #7DD3FC; margin-bottom: 12px;">
+                <strong style="color:#BAE6FD;">Recommended Engineering Action:</strong> {cert.get("recommended_action", "")}
             </div>
-            <div style="font-size: 0.80rem; color: #94a3b8;">
+            <div style="font-size: 0.80rem; color: #94A3B8;">
                 VERIFIED CITATIONS: &nbsp; {ev_tags}
             </div>
         </div>
@@ -417,11 +611,22 @@ if "active_dataset_key" not in st.session_state:
     st.session_state.active_dataset_key = "honda_default"
 
 # ----------------------------------------------------------------------
-# SIDEBAR: CONTROL PANEL, CUSTOM CSV UPLOADER & MULTIMODAL VISION
+# SIDEBAR: BRAND IDENTITY, CONTROL PANEL, CSV UPLOADER & MULTIMODAL VISION
 # ----------------------------------------------------------------------
 with st.sidebar:
-    st.markdown("### WATTTRACE CONSOLE")
-    st.caption("Zero-Hallucination Energy Forensics")
+    st.markdown(
+        f"""
+        <div class="sb-brand-card">
+            {SIDEBAR_LOGO_SVG}
+            <div>
+                <div class="sb-brand-title">WATTTRACE</div>
+                <div class="sb-brand-sub">Industrial Energy Forensics</div>
+            </div>
+        </div>
+        <div class="gemini-pill">✦ Powered by Google Gemini</div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.divider()
 
     override_key = st.text_input(
@@ -507,12 +712,15 @@ max_date_str = str(df["timestamp"].max().date())
 st.markdown(
     f"""
     <div class="wt-header">
-        <div>
-            <div class="wt-brand">WATTTRACE</div>
-            <div class="wt-sub">Autonomous Industrial Energy Forensics &amp; Counterfactual Simulation</div>
+        <div class="wt-title-group">
+            {BRAND_LOGO_SVG}
+            <div>
+                <div class="wt-brand">WATTTRACE</div>
+                <div class="wt-sub">Autonomous Industrial Energy Forensics &amp; Counterfactual Simulation</div>
+            </div>
         </div>
         <div class="wt-meta">
-            FACILITY: {active_dataset_label}<br/>
+            <span class="live-dot"></span>FACILITY: {active_dataset_label}<br/>
             ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
         </div>
     </div>
