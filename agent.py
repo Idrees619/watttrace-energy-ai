@@ -17,7 +17,7 @@ from engine import (
 load_dotenv()
 
 PRIMARY_MODEL = "gemini-2.5-flash"
-FALLBACK_MODEL = "gemini-2.0-flash"
+MODEL_CANDIDATES = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
 EMBEDDING_MODELS = ("gemini-embedding-001", "text-embedding-004")
 
 # Transparent Engineering Reference Knowledge Base for [E03]
@@ -91,7 +91,7 @@ Your core principle is ZERO-HALLUCINATION, EVIDENCE-TRACEABLE ENGINEERING:
 3. Always inspect and report Data Quality fields from [E01] and [E02] (time_gap_hours, timestamp_match_error_min, missing PV/CHP flags, and load_derivation_mode). If PV/CHP data is missing, do NOT call net grid import "True Facility Load".
 4. Apply strict, honest physical reasoning:
    - Power Balance [E01]: True Facility Load = Grid - PV - CHP (generation negative). If Grid spikes solely due to PV dropping while True Load stays flat, diagnose PV_GENERATION_DROP [E01, E03].
-   - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
+   - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor, and keep differential hypotheses neutral without assigning unsupported likelihood rankings. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
    - Zero Thermal Cooling [E02]: If cool_thermal_kw == 0.00 kW while cool_elec_kw > 1.0 kW, do NOT diagnose a confirmed sensor fault or chiller failure; explicitly report the measurement/observability limitation distinguishing confirmed zero thermal output (with standby/auxiliary draw), missing/invalid/zero-filled thermal data, possible sensor/data issue, and insufficient evidence [E02].
    - Observability [E03]: If aggregate non-cooling load shifts without circuit-level sub-metering, explicitly state the sub-load is NOT_OBSERVABLE without sub-metering.
    - Rule References [E03]: Treat all [E03] rules as first-principles engineering references only; NEVER imply formal certification or compliance with an external standard.
@@ -103,7 +103,7 @@ Your core principle is ZERO-HALLUCINATION, EVIDENCE-TRACEABLE ENGINEERING:
 
 
 class ForensicAuditCertificate(BaseModel):
-    diagnosis_title: str = Field(description="Concise, authoritative title of the forensic finding.")
+    diagnosis_title: str = Field(description="Concise, objective, evidence-based title of the forensic finding.")
     fault_type: Literal[
         "PV_GENERATION_DROP",
         "THERMODYNAMIC_MEASUREMENT_INCONSISTENCY",
@@ -140,7 +140,7 @@ class ForensicAuditCertificate(BaseModel):
         description="Step-by-step physics explanation citing [E01], [E02], [E03], and/or [E04]."
     )
     differential_hypotheses: List[str] = Field(
-        description="Alternative physical or metering explanations considered (e.g., sensor drift, unit scaling, meter boundary, timestamp skew, or sub-metering limits)."
+        description="Neutral list of alternative physical or metering explanations considered (e.g., sensor drift, unit scaling, meter boundary, timestamp skew, or sub-metering limits)."
     )
     recommended_action: str = Field(
         description="Concrete, prioritized engineering verification and operational action."
@@ -174,6 +174,7 @@ class WattTraceAgent:
             self.client = genai.Client(api_key=self.api_key)
 
         self.active_model = PRIMARY_MODEL
+        self.last_api_error: Optional[str] = None
         self.tool_log: List[Dict[str, Any]] = []
         self.evidence_ledger: Dict[str, Dict[str, Any]] = {}
         self.chat_session = None
@@ -262,7 +263,8 @@ class WattTraceAgent:
                     best_score = round(float(scores[best_idx]), 4)
                     method_used = f"GEMINI_EMBEDDINGS ({emb_model})"
                     break
-                except Exception:
+                except Exception as exc:
+                    print(f"[WattTrace Gemini Embedding Error - {emb_model}]: {exc}", flush=True)
                     continue
 
         if method_used == "KEYWORD_FALLBACK":
@@ -321,6 +323,7 @@ class WattTraceAgent:
             self.evidence_ledger = {}
             self.chat_session = None
 
+        self.last_api_error = None
         contextual_prompt = (
             f"Target Investigation Timestamp (UTC): {target_timestamp}\n"
             f"Facility Electricity Tariff: ${tariff_usd_per_kwh:.2f}/kWh\n"
@@ -334,7 +337,7 @@ class WattTraceAgent:
         api_succeeded = False
 
         if self.client:
-            for model_candidate in (PRIMARY_MODEL, FALLBACK_MODEL):
+            for model_candidate in MODEL_CANDIDATES:
                 try:
                     if self.chat_session is None or model_candidate != self.active_model:
                         self.active_model = model_candidate
@@ -345,7 +348,11 @@ class WattTraceAgent:
                         narrative = response.text.strip()
                         api_succeeded = True
                         break
-                except Exception:
+                    else:
+                        print(f"[WattTrace Gemini Empty Response - {model_candidate}]", flush=True)
+                except Exception as exc:
+                    self.last_api_error = f"{model_candidate}: {exc}"
+                    print(f"[WattTrace Gemini Chat Error - {model_candidate}]: {exc}", flush=True)
                     self.chat_session = None
                     continue
 
@@ -365,14 +372,16 @@ class WattTraceAgent:
 
     def generate_structured_certificate(self, user_prompt: str, narrative: str) -> ForensicAuditCertificate:
         if self.client and self.evidence_ledger:
-            for model_candidate in (self.active_model, PRIMARY_MODEL, FALLBACK_MODEL):
+            ordered_models = tuple(dict.fromkeys((self.active_model, *MODEL_CANDIDATES)))
+            for model_candidate in ordered_models:
                 try:
                     prompt = (
                         "Convert the following forensic investigation and verified Evidence Ledger "
-                        "into a strict ForensicAuditCertificate JSON object.\n"
+                        "into a strict structured forensic audit summary JSON object.\n"
                         "Rules:\n"
                         "- Do NOT assign 99% or claim calibrated statistical probability.\n"
                         "- Do NOT imply formal external standard certification or compliance.\n"
+                        "- Keep all differential hypotheses neutral without unsupported likelihood labels.\n"
                         "- Set data_quality based on time_gap_hours, timestamp alignment, and missing PV/CHP channels in [E01]/[E02].\n"
                         "- For high Apparent COP (>15), use fault_type='THERMODYNAMIC_MEASUREMENT_INCONSISTENCY' and list differential hypotheses.\n"
                         "- If [E02] shows ZERO_THERMAL_WITH_ACTIVE_ELECTRIC_UNRESOLVED (0.00 kW thermal with active compressor electric), "
@@ -393,7 +402,8 @@ class WattTraceAgent:
                     )
                     if resp.parsed is not None:
                         return resp.parsed
-                except Exception:
+                except Exception as exc:
+                    print(f"[WattTrace Gemini Schema Error - {model_candidate}]: {exc}", flush=True)
                     continue
 
         return self._deterministic_certificate_fallback()
@@ -419,7 +429,7 @@ class WattTraceAgent:
         )
         image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
 
-        for model_candidate in (PRIMARY_MODEL, FALLBACK_MODEL):
+        for model_candidate in MODEL_CANDIDATES:
             try:
                 resp = self.client.models.generate_content(
                     model=model_candidate,
@@ -428,7 +438,8 @@ class WattTraceAgent:
                 )
                 if resp.text:
                     return resp.text
-            except Exception:
+            except Exception as exc:
+                print(f"[WattTrace Gemini Vision Error - {model_candidate}]: {exc}", flush=True)
                 continue
 
         return "Unable to reach Gemini Vision endpoint right now. Please verify your API key in the sidebar."
@@ -560,11 +571,11 @@ class WattTraceAgent:
                 calibration_notice=cal_note,
                 physical_reasoning=(
                     f"Reported thermal output ({e2['cool_thermal_kw']} kW) vs. compressor electricity "
-                    f"({e2['cool_elec_kw']} kW) yields Apparent COP = {e2['apparent_cop']}, exceeding physical "
-                    f"vapor-compression limits [E02, E03]."
+                    f"({e2['cool_elec_kw']} kW) yields Apparent COP = {e2['apparent_cop']}, exceeding plausible "
+                    f"vapor-compression chiller bounds [E02, E03]."
                 ),
                 differential_hypotheses=[
-                    "Chilled-water flow-meter or delta-T RTD calibration/scaling fault (high likelihood).",
+                    "Chilled-water flow-meter or delta-T RTD calibration/scaling fault.",
                     "Unit conversion or BMS multiplier error (e.g., W vs. kW register misconfiguration).",
                     "Meter boundary mismatch (thermal loop covers chillers excluded from cool_elec meter).",
                     "Timestamp skew between thermal and electrical data loggers.",
@@ -623,6 +634,6 @@ class WattTraceAgent:
                 f"{_fmt_signed_kw(e1.get('facility_load_1h_delta_kw'))} [E01, E03]."
             ),
             differential_hypotheses=pv_hyps,
-            recommended_action="Suppress equipment over-consumption alert and inspect solar inverter SCADA logs.",
+            recommended_action="Suppress equipment over-consumption alert and inspect solar inverter/PV SCADA logs.",
             cited_evidence_ids=[k for k in ("E01", "E02", "E03") if k in self.evidence_ledger],
         )
