@@ -16,8 +16,8 @@ from engine import (
 
 load_dotenv()
 
-PRIMARY_MODEL = "gemini-3.8-flash"
-MODEL_CANDIDATES = ("gemini-3.8-flash", "gemini-3.5-flash-lite")
+PRIMARY_MODEL = "gemini-3.5-flash-lite"
+MODEL_CANDIDATES = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
 EMBEDDING_MODELS = ("gemini-embedding-001", "text-embedding-004")
 
 # Transparent Engineering Reference Knowledge Base for [E03]
