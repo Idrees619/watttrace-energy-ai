@@ -240,7 +240,7 @@ st.markdown(
         margin-top: 5px;
     }
 
-    /* Certified Forensic Audit Certificate */
+    /* Structured Forensic Audit Summary Panel */
     .cert-panel {
         background: linear-gradient(135deg, #0B1324 0%, #0F172A 100%);
         border: 1px solid #1E293B;
@@ -436,7 +436,7 @@ def render_pipeline_bar(has_result: bool, mode: str) -> None:
             <div class="pipe-step {s2}"><div class="pipe-num">Stage 02</div><div class="pipe-title">Investigate [E01-E02]</div></div>
             <div class="pipe-step {s3}"><div class="pipe-num">Stage 03</div><div class="pipe-title">Evaluate Physics [E03]</div></div>
             <div class="pipe-step {s4}"><div class="pipe-num">Stage 04</div><div class="pipe-title">Simulate What-If [E04]</div></div>
-            <div class="pipe-step {s5}"><div class="pipe-num">Stage 05</div><div class="pipe-title">Certify &amp; Explain</div></div>
+            <div class="pipe-step {s5}"><div class="pipe-num">Stage 05</div><div class="pipe-title">Summarize &amp; Explain</div></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -477,13 +477,23 @@ def render_paradox_kpis(df: pd.DataFrame, mode: str, target_ts: str, tariff: flo
         e2 = compute_evidence_e02_cooling_weather(df, target_ts)
 
         cop_val = e2["apparent_cop"]
-        cop_str = _fmt_num(cop_val, "", signed=False, decimals=2)
-        if cop_val is not None and (cop_val > 15.0 or cop_val < 0.0):
-            cop_cls = "alert"
-        elif cop_val is not None and (cop_val < 2.5 or cop_val > 6.0):
+        thermo_verdict = e2.get("thermodynamic_verdict", "")
+        if thermo_verdict == "ZERO_THERMAL_WITH_ACTIVE_ELECTRIC_UNRESOLVED":
+            cop_str = "0.00 (Unresolved)"
+            cop_note = (
+                f"0.00 kW thermal / {_fmt_num(e2['cool_elec_kw'], ' kW')} elec "
+                "(observability limit)"
+            )
             cop_cls = "warn"
         else:
-            cop_cls = "info"
+            cop_str = _fmt_num(cop_val, "", signed=False, decimals=2)
+            cop_note = f"Thermal {_fmt_num(e2['cool_thermal_kw'], ' kW')} / Elec {_fmt_num(e2['cool_elec_kw'], ' kW')}"
+            if cop_val is not None and (cop_val > 15.0 or cop_val < 0.0):
+                cop_cls = "alert"
+            elif cop_val is not None and (cop_val < 2.5 or cop_val > 6.0):
+                cop_cls = "warn"
+            else:
+                cop_cls = "info"
 
         grid_delta = e1["grid_1h_delta_kw"]
         grid_cls = "alert" if (grid_delta is not None and abs(grid_delta) > 150) else "info"
@@ -513,12 +523,7 @@ def render_paradox_kpis(df: pd.DataFrame, mode: str, target_ts: str, tariff: flo
         cards = [
             ("Utility Grid 1h Delta", _fmt_num(grid_delta, " kW", signed=True), gap_note, grid_cls),
             (load_label, load_val, load_note, load_cls),
-            (
-                "Apparent Chiller COP",
-                cop_str,
-                f"Thermal {_fmt_num(e2['cool_thermal_kw'], ' kW')} / Elec {_fmt_num(e2['cool_elec_kw'], ' kW')}",
-                cop_cls,
-            ),
+            ("Apparent Chiller COP", cop_str, cop_note, cop_cls),
             ("PV & Weather Context", pv_str, f"{temp_str} | {irr_str}", "warn"),
         ]
 
@@ -702,7 +707,7 @@ def render_certificate_panel(cert: Dict[str, Any], model_used: str) -> None:
     seal_text = (
         "SIMULATED CONTROLLED BENCHMARK"
         if fault == "SIMULATED_EXCESS_LOAD_BENCHMARK"
-        else "✓ EVIDENCE-GROUNDED VERDICT"
+        else "EVIDENCE-TRACEABLE SUMMARY (NON-CERTIFIED)"
     )
 
     st.markdown(
@@ -778,6 +783,7 @@ def render_evidence_ledger(ledger: Dict[str, Dict[str, Any]]) -> None:
             ("Ambient Temp (C)", "ambient_temp_c"),
             ("Solar Irradiance (W/m2)", "solar_irradiance_wm2"),
             ("Thermo Verdict", "thermodynamic_verdict"),
+            ("Observability Limitation", "observability_limitation"),
         ],
         "E03": [
             ("Rule ID", "matched_rule_id"),
@@ -785,6 +791,7 @@ def render_evidence_ledger(ledger: Dict[str, Dict[str, Any]]) -> None:
             ("Source Document", "source_document"),
             ("Standard / Version", "standard_version"),
             ("Section / Clause", "section_or_clause"),
+            ("Compliance Claim", "compliance_status"),
             ("Retrieval Mode", "retrieval_method"),
             ("Cosine Similarity", "similarity_score"),
             ("Matched Keywords", "matched_keywords"),
@@ -810,7 +817,7 @@ def render_evidence_ledger(ledger: Dict[str, Dict[str, Any]]) -> None:
             val = payload.get(k)
             if k == "similarity_score" and val is None:
                 val_str = "N/A (Keyword Fallback)"
-            elif k == "matched_keywords" and val is None:
+            elif k in ("matched_keywords", "observability_limitation") and val is None:
                 continue
             elif val is None:
                 val_str = "MISSING / N/A"
@@ -913,7 +920,7 @@ with st.sidebar:
     st.markdown(
         """
 1. `Chat + AFC` — Autonomous Tool Routing
-2. `Response Schema` — Audit Certificate JSON
+2. `Response Schema` — Structured Audit JSON
 3. `Embeddings` — Physics Rule Matching `[E03]`
 4. `Multimodal Vision` — Artifact Inspector
         """
@@ -1115,26 +1122,26 @@ if run_clicked:
     st.session_state.chat_history = [{"role": "assistant", "content": res["narrative"]}]
 
 # ----------------------------------------------------------------------
-# FORENSIC CERTIFICATE, EXPORT BUTTONS, REPORT & LIVE FOLLOW-UP
+# FORENSIC SUMMARY, EXPORT BUTTONS, REPORT & LIVE FOLLOW-UP
 # ----------------------------------------------------------------------
 if st.session_state.last_result is not None:
     res = st.session_state.last_result
     cert = res["certificate"]
 
-    st.markdown('<div class="section-label">CERTIFIED FORENSIC AUDIT OUTPUT (STRUCTURED SCHEMA)</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-label">STRUCTURED FORENSIC AUDIT SUMMARY (SCHEMA OUTPUT)</div>', unsafe_allow_html=True)
     render_certificate_panel(cert, res["model_used"])
 
     dl_col1, dl_col2, _ = st.columns([1.2, 1.2, 2.6])
     with dl_col1:
         export_bundle = {
             "dataset_quality": dq_report,
-            "certificate": cert,
+            "audit_summary": cert,
             "evidence_ledger": res["evidence_ledger"],
         }
         st.download_button(
-            label="Export Audit Certificate (.json)",
+            label="Export Audit Summary (.json)",
             data=json.dumps(export_bundle, indent=2),
-            file_name=f"watttrace_certificate_{active_ts[:10]}.json",
+            file_name=f"watttrace_summary_{active_ts[:10]}.json",
             mime="application/json",
             use_container_width=True,
         )
