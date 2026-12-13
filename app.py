@@ -1,10 +1,10 @@
 import datetime
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict
 
 import pandas as pd
-from PIL import Image, ImageDraw
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
@@ -23,14 +23,15 @@ from engine import (
     scan_top_anomalies,
 )
 
-
 LOGO_PATH = "watttrace_logo.png"
+HAS_LOGO = Path(LOGO_PATH).exists()
+
 # ----------------------------------------------------------------------
 # PAGE CONFIG & INDUSTRIAL SCADA DESIGN SYSTEM
 # ----------------------------------------------------------------------
 st.set_page_config(
     page_title="WattTrace | Industrial Energy Forensics",
-    page_icon=LOGO_PATH,
+    page_icon=LOGO_PATH if HAS_LOGO else "⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -66,25 +67,6 @@ st.markdown(
         max-width: 1440px;
     }
 
-    /* Sidebar Brand Lockup */
-    .sb-brand-card {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 4px 0 12px 0;
-    }
-    .sb-brand-title {
-        font-size: 1.22rem;
-        font-weight: 800;
-        letter-spacing: 0.06em;
-        color: #F8FAFC;
-        line-height: 1.1;
-    }
-    .sb-brand-sub {
-        font-size: 0.74rem;
-        color: #94A3B8;
-        margin-top: 3px;
-    }
     .gemini-pill {
         display: inline-flex;
         align-items: center;
@@ -97,6 +79,7 @@ st.markdown(
         color: #7DD3FC;
         background: linear-gradient(90deg, rgba(14,165,233,0.14), rgba(16,185,129,0.12));
         border: 1px solid rgba(56, 189, 248, 0.35);
+        margin-top: 4px;
         margin-bottom: 6px;
     }
 
@@ -114,11 +97,6 @@ st.markdown(
         padding: 18px 24px;
         margin-bottom: 18px;
         box-shadow: 0 10px 28px -12px rgba(2, 6, 23, 0.85);
-    }
-    .wt-title-group {
-        display: flex;
-        align-items: center;
-        gap: 16px;
     }
     .wt-brand {
         font-size: 1.75rem;
@@ -141,7 +119,7 @@ st.markdown(
         line-height: 1.65;
         background: rgba(15, 23, 42, 0.65);
         border: 1px solid #1E293B;
-        padding: 8px 14px;
+        padding: 10px 14px;
         border-radius: 8px;
     }
     .live-dot {
@@ -574,10 +552,11 @@ if "active_dataset_key" not in st.session_state:
 # SIDEBAR: BRAND IDENTITY, CONTROL PANEL, CSV UPLOADER & MULTIMODAL VISION
 # ----------------------------------------------------------------------
 with st.sidebar:
-    st.image(LOGO_PATH, use_container_width=True)
+    if HAS_LOGO:
+        st.image(LOGO_PATH, use_container_width=True)
+    else:
+        st.markdown("### WATTTRACE")
     st.markdown('<div class="gemini-pill">✦ Powered by Google Gemini</div>', unsafe_allow_html=True)
-    st.divider()
-    )
     st.divider()
 
     override_key = st.text_input(
@@ -660,15 +639,32 @@ with st.sidebar:
 min_date_str = str(df["timestamp"].min().date())
 max_date_str = str(df["timestamp"].max().date())
 
-h_logo, h_meta = st.columns([1.4, 3.6])
-with h_logo:
-    st.image(LOGO_PATH, use_container_width=True)
-with h_meta:
+if HAS_LOGO:
+    h_logo, h_meta = st.columns([1.4, 3.6])
+    with h_logo:
+        st.image(LOGO_PATH, use_container_width=True)
+    with h_meta:
+        st.markdown(
+            f"""
+            <div class="wt-meta" style="margin-top:8px;">
+                <span class="live-dot"></span>FACILITY: {active_dataset_label}<br/>
+                ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+else:
     st.markdown(
         f"""
-        <div class="wt-meta" style="margin-top:8px;">
-            <span class="live-dot"></span>FACILITY: {active_dataset_label}<br/>
-            ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
+        <div class="wt-header">
+            <div>
+                <div class="wt-brand">WATTTRACE</div>
+                <div class="wt-sub">Autonomous Industrial Energy Forensics &amp; Counterfactual Simulation</div>
+            </div>
+            <div class="wt-meta">
+                <span class="live-dot"></span>FACILITY: {active_dataset_label}<br/>
+                ACTIVE TELEMETRY: {min_date_str} TO {max_date_str} ({len(df):,} INTERVALS)
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
