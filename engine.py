@@ -176,7 +176,15 @@ def scan_top_anomalies(df: pd.DataFrame) -> List[Dict[str, str]]:
             "timestamp": ts_str,
             "prompt": f"Investigate the +{r['load_delta_kw']:.1f} kW true facility load surge at {ts_str}. Determine if HVAC or non-cooling systems drove it and note any sub-metering limits.",
         })
-
+if not results and len(df) > 0:
+        peak_idx = int(df["grid_delta_kw"].abs().idxmax())
+        r = df.loc[peak_idx]
+        ts_str = str(r["timestamp"])
+        results.append({
+            "label": f"[PEAK EVENT] {ts_str[:16]} UTC | Grid {r['grid_delta_kw']:+.1f} kW | Load {r['load_kw']:.1f} kW",
+            "timestamp": ts_str,
+            "prompt": f"Perform a full forensic power balance and cooling audit at {ts_str}.",
+        })
     return results
 
 
@@ -308,3 +316,69 @@ def compute_evidence_e04_counterfactual(
         "anomalous_weekly_kwh": anomalous_total_kwh,
         "post_intervention_weekly_kwh": post_intervention_total_kwh,
     }
+    def parse_uploaded_facility_csv(file_obj) -> pd.DataFrame:
+    """
+    Parses a user-uploaded facility telemetry CSV into the standard WattTrace physics schema.
+    Required columns: timestamp, grid_kw. Optional: pv_kw, chp_kw, cool_thermal_kw, cool_elec_kw, temp_c, solar_irradiance.
+    """
+    raw = pd.read_csv(file_obj)
+    raw.columns = [c.strip().lower() for c in raw.columns]
+
+    if "timestamp" not in raw.columns or "grid_kw" not in raw.columns:
+        raise ValueError("Uploaded CSV must include at least 'timestamp' and 'grid_kw' columns.")
+
+    df = raw.copy()
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
+
+    for col in ("pv_kw", "chp_kw", "cool_thermal_kw", "cool_elec_kw"):
+        if col not in df.columns:
+            df[col] = 0.0
+        else:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
+    for col in ("temp_c", "solar_irradiance"):
+        if col not in df.columns:
+            df[col] = np.nan
+        else:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df["grid_kw"] = pd.to_numeric(df["grid_kw"], errors="coerce").fillna(0.0)
+    df["load_kw"] = df["grid_kw"] - df["pv_kw"] - df["chp_kw"]
+    df["other_load_kw"] = df["load_kw"] - df["cool_elec_kw"]
+    df["apparent_cop"] = np.where(df["cool_elec_kw"] > 1.0, df["cool_thermal_kw"] / df["cool_elec_kw"], np.nan)
+
+    df["grid_delta_kw"] = df["grid_kw"].diff().fillna(0.0)
+    df["load_delta_kw"] = df["load_kw"].diff().fillna(0.0)
+    df["pv_delta_kw"] = df["pv_kw"].diff().fillna(0.0)
+    df["cool_thermal_delta_kw"] = df["cool_thermal_kw"].diff().fillna(0.0)
+
+    return df
+
+
+def get_sample_csv_bytes() -> bytes:
+    """Returns a clean 24-hour industrial sample CSV template with a built-in PV drop & COP anomaly for testing."""
+    hours = pd.date_range("2025-06-15 00:00:00+00:00", periods=24, freq="h")
+    rows = []
+    for i, ts in enumerate(hours):
+        pv = -180.0 if 8 <= i <= 16 else 0.0
+        if i == 12:
+            pv = -5.0  # Sudden solar inverter drop
+        true_load = 240.0 + (20.0 if 8 <= i <= 17 else 0.0)
+        grid = true_load + pv  # Because PV is negative
+        cool_elec = 35.0
+        cool_therm = 1200.0 if i == 21 else 140.0  # Nighttime impossible COP sensor fault at 21:00
+        rows.append(
+            {
+                "timestamp": ts.isoformat(),
+                "grid_kw": round(grid, 2),
+                "pv_kw": round(pv, 2),
+                "chp_kw": 0.0,
+                "cool_thermal_kw": round(cool_therm, 2),
+                "cool_elec_kw": round(cool_elec, 2),
+                "temp_c": round(24.0 if 10 <= i <= 16 else 18.5, 1),
+                "solar_irradiance": 680.0 if 9 <= i <= 15 else 0.0,
+            }
+        )
+    return pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
+    
