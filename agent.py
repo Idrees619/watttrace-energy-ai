@@ -20,6 +20,10 @@ PRIMARY_MODEL = "gemini-3.5-flash-lite"
 MODEL_CANDIDATES = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
 EMBEDDING_MODELS = ("gemini-embedding-001", "text-embedding-004")
 
+# Module-level embeddings cache to avoid recomputing rule embeddings across Streamlit reruns
+_GLOBAL_RULE_EMBEDDINGS_CACHE: Optional[List[List[float]]] = None
+_GLOBAL_ACTIVE_EMBEDDING_MODEL: Optional[str] = None
+
 # Transparent Engineering Reference Knowledge Base for [E03]
 ENGINEERING_KNOWLEDGE_BASE: List[Dict[str, str]] = [
     {
@@ -90,15 +94,16 @@ Your core principle is ZERO-HALLUCINATION, EVIDENCE-TRACEABLE ENGINEERING:
 2. Every numerical claim, data-quality statement, and engineering conclusion MUST cite its exact Evidence ID in brackets, e.g., [E01], [E02], [E03], [E04].
 3. Always inspect and report Data Quality fields from [E01] and [E02] (time_gap_hours, timestamp_match_error_min, missing PV/CHP flags, and load_derivation_mode). If PV/CHP data is missing, do NOT call net grid import "True Facility Load".
 4. Apply strict, honest physical reasoning:
-   - Power Balance [E01]: True Facility Load = Grid - PV - CHP (generation negative). If Grid spikes solely due to PV dropping while True Load stays flat, diagnose PV_GENERATION_DROP [E01, E03].
-   - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor, and keep differential hypotheses neutral without assigning unsupported likelihood rankings. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
+   - Power Balance [E01]: True Facility Load = Grid - PV - CHP (generation negative). Report exact signed values consistently from [E01]. If Grid spikes solely due to PV dropping while True Load stays flat, diagnose PV_GENERATION_DROP [E01, E03].
+   - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). Exceeding Carnot refrigeration efficiency bounds conflicts with the Second Law of Thermodynamics (NEVER refer to it as a First Law violation). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor, and keep differential hypotheses neutral without assigning unsupported likelihood rankings. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
    - Zero Thermal Cooling [E02]: If cool_thermal_kw == 0.00 kW while cool_elec_kw > 1.0 kW, do NOT diagnose a confirmed sensor fault or chiller failure; explicitly report the measurement/observability limitation distinguishing confirmed zero thermal output (with standby/auxiliary draw), missing/invalid/zero-filled thermal data, possible sensor/data issue, and insufficient evidence [E02].
    - Observability [E03]: If aggregate non-cooling load shifts without circuit-level sub-metering, explicitly state the sub-load is NOT_OBSERVABLE without sub-metering.
    - Rule References [E03]: Treat all [E03] rules as first-principles engineering references only; NEVER imply formal certification or compliance with an external standard.
-   - Synthetic Benchmark [E04]: Preset 3 (+120 kW daytime load) is a SIMULATED controlled fault injection for testing counterfactual recovery. ALWAYS label it clearly as SIMULATED, never as an organic Honda fault.
+   - Synthetic Benchmark [E04]: Preset 3 (+120 kW daytime load) is a SIMULATED controlled fault injection for testing counterfactual recovery. ALWAYS label it clearly as SIMULATED, never as an organic Honda fault. When auditing Preset 3, query `match_engineering_rules` with counterfactual/simulated curtailment terms (matching RULE-SIM-03) and keep differential hypotheses focused on simulation assumptions and real-world M&V limits.
 5. ONLY call `simulate_counterfactual` when the user explicitly asks for a What-If simulation, cost savings, or load curtailment on the 2023-07 reference week. Do NOT call it for single-timestamp fault diagnosis.
 6. Never present arbitrary calibrated probabilities (like "99% guaranteed"). Distinguish Evidence Strength, Data Quality, and Observability.
 7. Format all numbers, deltas, temperatures, and equations in clean plain text (e.g., `1,548.00 kW`, `19.02 °C`, `COP = 32.46`). Do NOT use LaTeX `$` wrappers so currency values like `$0.15/kWh` render cleanly.
+8. Call each needed tool ONLY ONCE per investigation (do not repeat calls for the same timestamp) and keep the engineering report concise and scannable (under 300 words).
 """
 
 
@@ -177,9 +182,8 @@ class WattTraceAgent:
         self.last_api_error: Optional[str] = None
         self.tool_log: List[Dict[str, Any]] = []
         self.evidence_ledger: Dict[str, Dict[str, Any]] = {}
+        self._call_cache: Dict[str, Dict[str, Any]] = {}
         self.chat_session = None
-        self._rule_embeddings_cache: Optional[List[List[float]]] = None
-        self._active_embedding_model: Optional[str] = None
 
     def _log_tool_call(self, tool_name: str, inputs: Dict[str, Any], output: Dict[str, Any]) -> None:
         self.tool_log.append(
@@ -200,27 +204,43 @@ class WattTraceAgent:
 
         def audit_power_balance(timestamp_str: str) -> Dict[str, Any]:
             """Audits electrical power balance (Grid, Solar PV, CHP, True Facility Load) and data-quality alignment at the UTC timestamp. Returns [E01]."""
+            cache_key = f"audit_power_balance::{timestamp_str.strip()}"
+            if cache_key in agent_ref._call_cache:
+                return agent_ref._call_cache[cache_key]
             res = compute_evidence_e01_power_balance(df_ref, timestamp_str)
+            agent_ref._call_cache[cache_key] = res
             agent_ref._log_tool_call("audit_power_balance", {"timestamp_str": timestamp_str}, res)
             return res
 
         def audit_cooling_and_weather(timestamp_str: str) -> Dict[str, Any]:
             """Audits chiller thermal cooling (kW), compressor electricity (kW), Apparent COP classification, weather, and data-quality alignment. Returns [E02]."""
+            cache_key = f"audit_cooling_and_weather::{timestamp_str.strip()}"
+            if cache_key in agent_ref._call_cache:
+                return agent_ref._call_cache[cache_key]
             res = compute_evidence_e02_cooling_weather(df_ref, timestamp_str)
+            agent_ref._call_cache[cache_key] = res
             agent_ref._log_tool_call("audit_cooling_and_weather", {"timestamp_str": timestamp_str}, res)
             return res
 
         def match_engineering_rules(anomaly_summary: str) -> Dict[str, Any]:
             """Matches the anomaly against documented physical engineering principles using Gemini Embeddings (with transparent KEYWORD_FALLBACK). Returns [E03]."""
+            cache_key = f"match_engineering_rules::{anomaly_summary.strip().lower()}"
+            if cache_key in agent_ref._call_cache:
+                return agent_ref._call_cache[cache_key]
             res = agent_ref._semantic_rule_lookup(anomaly_summary)
+            agent_ref._call_cache[cache_key] = res
             agent_ref._log_tool_call("match_engineering_rules", {"anomaly_summary": anomaly_summary}, res)
             return res
 
         def simulate_counterfactual(reduction_pct: float = 80.0, tariff_usd_per_kwh: float = 0.15) -> Dict[str, Any]:
             """Simulates counterfactual energy (kWh), peak demand (kW), and USD savings on the SIMULATED 2023-07 benchmark week. Returns [E04]."""
+            cache_key = f"simulate_counterfactual::{float(reduction_pct):.2f}::{float(tariff_usd_per_kwh):.4f}"
+            if cache_key in agent_ref._call_cache:
+                return agent_ref._call_cache[cache_key]
             res = compute_evidence_e04_counterfactual(
                 df_ref, reduction_pct=reduction_pct, tariff_usd_per_kwh=tariff_usd_per_kwh
             )
+            agent_ref._call_cache[cache_key] = res
             agent_ref._log_tool_call(
                 "simulate_counterfactual",
                 {"reduction_pct": reduction_pct, "tariff_usd_per_kwh": tariff_usd_per_kwh},
@@ -233,9 +253,12 @@ class WattTraceAgent:
     def _semantic_rule_lookup(self, query_text: str) -> Dict[str, Any]:
         """
         Embeds query_text via Gemini Embeddings API and computes true cosine similarity.
+        Uses a module-level cache for the static rule knowledge base to minimize latency.
         If embeddings fail, uses transparent KEYWORD_FALLBACK with similarity_score = None
         (never returns a fabricated cosine score).
         """
+        global _GLOBAL_RULE_EMBEDDINGS_CACHE, _GLOBAL_ACTIVE_EMBEDDING_MODEL
+
         best_idx = 0
         best_score: Optional[float] = None
         method_used = "KEYWORD_FALLBACK"
@@ -246,19 +269,19 @@ class WattTraceAgent:
                 f"{r['title']} ({r['source_document']}): {r['rule_text']}"
                 for r in ENGINEERING_KNOWLEDGE_BASE
             ]
-            candidates = (self._active_embedding_model,) if self._active_embedding_model else EMBEDDING_MODELS
+            candidates = (_GLOBAL_ACTIVE_EMBEDDING_MODEL,) if _GLOBAL_ACTIVE_EMBEDDING_MODEL else EMBEDDING_MODELS
 
             for emb_model in candidates:
                 try:
-                    if self._rule_embeddings_cache is None or self._active_embedding_model != emb_model:
+                    if _GLOBAL_RULE_EMBEDDINGS_CACHE is None or _GLOBAL_ACTIVE_EMBEDDING_MODEL != emb_model:
                         kb_resp = self.client.models.embed_content(model=emb_model, contents=rule_texts)
-                        self._rule_embeddings_cache = [emb.values for emb in kb_resp.embeddings]
-                        self._active_embedding_model = emb_model
+                        _GLOBAL_RULE_EMBEDDINGS_CACHE = [emb.values for emb in kb_resp.embeddings]
+                        _GLOBAL_ACTIVE_EMBEDDING_MODEL = emb_model
 
                     q_resp = self.client.models.embed_content(model=emb_model, contents=query_text)
                     q_vec = q_resp.embeddings[0].values
 
-                    scores = [_cosine_similarity(q_vec, r_vec) for r_vec in self._rule_embeddings_cache]
+                    scores = [_cosine_similarity(q_vec, r_vec) for r_vec in _GLOBAL_RULE_EMBEDDINGS_CACHE]
                     best_idx = int(np.argmax(scores))
                     best_score = round(float(scores[best_idx]), 4)
                     method_used = f"GEMINI_EMBEDDINGS ({emb_model})"
@@ -321,6 +344,7 @@ class WattTraceAgent:
         if reset_session:
             self.tool_log = []
             self.evidence_ledger = {}
+            self._call_cache = {}
             self.chat_session = None
 
         self.last_api_error = None
@@ -328,9 +352,9 @@ class WattTraceAgent:
             f"Target Investigation Timestamp (UTC): {target_timestamp}\n"
             f"Facility Electricity Tariff: ${tariff_usd_per_kwh:.2f}/kWh\n"
             f"Operator Request: {user_prompt}\n\n"
-            "Instructions: Call the relevant forensic tools first to gather [E01], [E02], [E03], "
-            "and/or [E04] evidence before writing your engineering diagnosis. Explicitly note data quality, "
-            "observability boundaries, and differential hypotheses."
+            "Instructions: Call each relevant forensic tool once to gather [E01], [E02], [E03], "
+            "and/or [E04] evidence before writing a concise engineering diagnosis (under 300 words). "
+            "Explicitly note data quality, observability boundaries, and neutral differential hypotheses."
         )
 
         narrative = ""
@@ -383,10 +407,12 @@ class WattTraceAgent:
                         "- Do NOT imply formal external standard certification or compliance.\n"
                         "- Keep all differential hypotheses neutral without unsupported likelihood labels.\n"
                         "- Set data_quality based on time_gap_hours, timestamp alignment, and missing PV/CHP channels in [E01]/[E02].\n"
-                        "- For high Apparent COP (>15), use fault_type='THERMODYNAMIC_MEASUREMENT_INCONSISTENCY' and list differential hypotheses.\n"
+                        "- For high Apparent COP (>15), use fault_type='THERMODYNAMIC_MEASUREMENT_INCONSISTENCY', "
+                        "observability='PARTIALLY_OBSERVABLE', reference Second Law/Carnot bounds (never First Law), and list neutral differential hypotheses.\n"
                         "- If [E02] shows ZERO_THERMAL_WITH_ACTIVE_ELECTRIC_UNRESOLVED (0.00 kW thermal with active compressor electric), "
                         "do NOT treat it as a confirmed sensor fault or chiller failure; note the observability limitation.\n"
-                        "- For Preset 3 (+120 kW synthetic benchmark), use fault_type='SIMULATED_EXCESS_LOAD_BENCHMARK'.\n\n"
+                        "- For Preset 3 (+120 kW synthetic benchmark), use fault_type='SIMULATED_EXCESS_LOAD_BENCHMARK' and focus "
+                        "differential_hypotheses on simulation assumptions and real-world M&V limits (synthetic injection, demand-charge ratchets, sub-metering needs).\n\n"
                         f"Operator Query: {user_prompt}\n"
                         f"Evidence Ledger: {self.evidence_ledger}\n"
                         f"Investigation Narrative: {narrative}"
@@ -398,6 +424,7 @@ class WattTraceAgent:
                             response_mime_type="application/json",
                             response_schema=ForensicAuditCertificate,
                             temperature=0.1,
+                            max_output_tokens=800,
                         ),
                     )
                     if resp.parsed is not None:
@@ -572,7 +599,7 @@ class WattTraceAgent:
                 physical_reasoning=(
                     f"Reported thermal output ({e2['cool_thermal_kw']} kW) vs. compressor electricity "
                     f"({e2['cool_elec_kw']} kW) yields Apparent COP = {e2['apparent_cop']}, exceeding plausible "
-                    f"vapor-compression chiller bounds [E02, E03]."
+                    f"vapor-compression chiller bounds under the Second Law of Thermodynamics [E02, E03]."
                 ),
                 differential_hypotheses=[
                     "Chilled-water flow-meter or delta-T RTD calibration/scaling fault.",
