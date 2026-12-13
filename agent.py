@@ -16,8 +16,8 @@ from engine import (
 
 load_dotenv()
 
-PRIMARY_MODEL = "gemini-3.8-flash"
-FALLBACK_MODEL = "gemini-2.5-flash"
+PRIMARY_MODEL = "gemini-2.5-flash"
+FALLBACK_MODEL = "gemini-2.0-flash"
 EMBEDDING_MODELS = ("gemini-embedding-001", "text-embedding-004")
 
 # Transparent Engineering Reference Knowledge Base for [E03]
@@ -27,7 +27,7 @@ ENGINEERING_KNOWLEDGE_BASE: List[Dict[str, str]] = [
         "title": "Facility Electrical Power Balance & Distributed Generation Intermittency",
         "domain": "Electrical Power Systems & Distributed Generation",
         "source_document": "Conservation of Electrical Power (Kirchhoff's Current Law at Utility PCC)",
-        "standard_version": "First-Principles Circuit Law (Unversioned)",
+        "standard_version": "Non-Certified Reference (First-Principles Law — No Formal External Standard Compliance Claimed)",
         "section_or_clause": "Point of Common Coupling (PCC) Sign Convention: Load = Grid - PV - CHP",
         "rule_text": (
             "In facilities with behind-the-meter solar PV or CHP (where local generation uses a negative "
@@ -94,6 +94,8 @@ Your core principle is ZERO-HALLUCINATION, EVIDENCE-TRACEABLE ENGINEERING:
    - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
    - Observability [E03]: If aggregate non-cooling load shifts without circuit-level sub-metering, explicitly state the sub-load is NOT_OBSERVABLE without sub-metering.
    - Synthetic Benchmark [E04]: Preset 3 (+120 kW daytime load) is a SIMULATED controlled fault injection for testing counterfactual recovery. ALWAYS label it clearly as SIMULATED, never as an organic Honda fault.
+   - Zero Thermal Cooling [E02]: If cool_thermal_kw == 0.00 kW while cool_elec_kw > 1.0 kW, do NOT diagnose a confirmed sensor fault or chiller failure; explicitly report the measurement/observability limitation distinguishing genuine standby/auxiliary draw, missing/zero-filled thermal data, possible sensor deadband, and insufficient evidence [E02].
+   - Rule References [E03]: Treat all [E03] rules as first-principles engineering references only; NEVER imply formal certification or compliance with an external standard.
 5. ONLY call `simulate_counterfactual` when the user explicitly asks for a What-If simulation, cost savings, or load curtailment on the 2023-07 reference week. Do NOT call it for single-timestamp fault diagnosis.
 6. Never present arbitrary calibrated probabilities (like "99% guaranteed"). Distinguish Evidence Strength, Data Quality, and Observability.
 7. Format all numbers, deltas, temperatures, and equations in clean plain text (e.g., `1,548.00 kW`, `19.02 °C`, `COP = 32.46`). Do NOT use LaTeX `$` wrappers so currency values like `$0.15/kWh` render cleanly.
@@ -221,7 +223,7 @@ class WattTraceAgent:
 
         return [audit_power_balance, audit_cooling_and_weather, match_engineering_rules, simulate_counterfactual]
 
-    def _semantic_rule_lookup(self, query_text: str) -> Dict[str, Any]:
+def _semantic_rule_lookup(self, query_text: str) -> Dict[str, Any]:
         """
         Embeds query_text via Gemini Embeddings API and computes true cosine similarity.
         If embeddings fail, uses transparent KEYWORD_FALLBACK with similarity_score = None
@@ -286,6 +288,7 @@ class WattTraceAgent:
             "source_document": matched["source_document"],
             "standard_version": matched["standard_version"],
             "section_or_clause": matched["section_or_clause"],
+            "compliance_status": "REFERENCE_ONLY_NOT_FORMAL_CERTIFICATION",  # <--- السطر الجديد هنا
             "rule_text": matched["rule_text"],
         }
 
