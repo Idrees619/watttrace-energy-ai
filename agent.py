@@ -20,64 +20,83 @@ PRIMARY_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-2.5-flash"
 EMBEDDING_MODELS = ("gemini-embedding-001", "text-embedding-004")
 
+# Transparent Engineering Reference Knowledge Base for [E03]
 ENGINEERING_KNOWLEDGE_BASE: List[Dict[str, str]] = [
     {
-        "rule_id": "RULE-PV-01",
-        "title": "Solar PV Cloud-Ramp Power Balance Law",
-        "domain": "Electrical Grid & Distributed Generation",
+        "rule_id": "RULE-PB-01",
+        "title": "Facility Electrical Power Balance & Distributed Generation Intermittency",
+        "domain": "Electrical Power Systems & Distributed Generation",
+        "source_document": "Conservation of Electrical Power (Kirchhoff's Current Law at Utility PCC)",
+        "standard_version": "First-Principles Circuit Law (Unversioned)",
+        "section_or_clause": "Point of Common Coupling (PCC) Sign Convention: Load = Grid - PV - CHP",
         "rule_text": (
-            "In facilities with behind-the-meter solar PV (negative sign convention), "
-            "sudden cloud cover or inverter disconnect causes PV generation to drop toward 0 kW, "
-            "forcing utility grid import to surge by an equal magnitude while True Facility Load "
-            "(Grid - PV - CHP) remains flat. This is NOT an equipment load spike and must be suppressed "
-            "as a false energy-waste alarm."
+            "In facilities with behind-the-meter solar PV or CHP (where local generation uses a negative "
+            "sign convention and grid import is positive), a rapid drop in PV output toward 0 kW forces "
+            "utility grid import to rise by an equal magnitude while True Facility Load remains flat. "
+            "When PV/CHP telemetry is present and aligned, this isolates a generation drop or inverter "
+            "disconnect rather than an equipment consumption spike."
         ),
     },
     {
         "rule_id": "RULE-THERMO-02",
-        "title": "ASHRAE Chiller Carnot & Apparent COP Plausibility Limit",
-        "domain": "HVAC & Thermodynamics",
+        "title": "Vapor-Compression Chiller Thermodynamic COP Plausibility & Measurement Consistency",
+        "domain": "Thermodynamics & HVAC Metering",
+        "source_document": "Carnot Refrigeration Cycle Bounds & Industrial Chiller Performance References",
+        "standard_version": "General Engineering Reference (Equipment-Specific Curve Not Verified)",
+        "section_or_clause": "Apparent COP = Q_thermal / P_compressor_elec",
         "rule_text": (
-            "Industrial vapor-compression chillers operate within an apparent Coefficient of Performance "
-            "(COP = Cooling Thermal kW / Compressor Electric kW) between 2.5 and 6.0. "
-            "An apparent COP exceeding 15.0 (especially 30 to 60) during nighttime or falling ambient "
-            "temperatures with flat/dropping compressor kW violates conservation of energy and proves a "
-            "thermal BTU/flow-meter telemetry fault rather than mechanical chiller failure."
+            "Typical industrial vapor-compression chillers operate in a reference COP band of roughly "
+            "2.5 to 6.0 depending on condenser/evaporator temperatures and part-load ratio. An apparent "
+            "COP above 15.0 (especially 30 to 60) with flat compressor power indicates a severe "
+            "thermodynamic measurement inconsistency. High apparent COP alone does NOT conclusively prove "
+            "a defective BTU sensor; investigators must also check meter boundaries, unit scaling (W vs kW), "
+            "timestamp synchronization, and unmeasured auxiliary loads before isolating sensor calibration drift."
         ),
     },
     {
         "rule_id": "RULE-SIM-03",
-        "title": "Counterfactual Peak-Shaving & Load Curtailment Economics",
-        "domain": "Energy Economics & Demand Management",
+        "title": "Counterfactual Load Curtailment & Energy Savings Verification",
+        "domain": "Energy Economics & Measurement and Verification (M&V)",
+        "source_document": "Counterfactual Baseline Comparison Framework (General M&V Principles)",
+        "standard_version": "Reference Formula (Duration-Weighted kWh Integration)",
+        "section_or_clause": "Avoided Energy = Sum(Delta_P_kW * Delta_t_hours)",
         "rule_text": (
-            "Eliminating verified excess daytime load reduces utility energy charges proportionally "
-            "(Avoided kWh * Tariff $/kWh) and lowers coincident peak demand (kW). "
-            "Counterfactual interventions must isolate anomalous excess hours from healthy baseline load."
+            "Counterfactual savings estimates require integrating power reductions (kW) across verified "
+            "interval durations (hours) and isolating controlled or verified excess load from the baseline. "
+            "Controlled synthetic fault injections must be explicitly labeled as SIMULATED benchmarks "
+            "rather than organic faults discovered in facility operations."
         ),
     },
     {
-        "rule_id": "RULE-EPISTEMIC-04",
-        "title": "Sub-Metering Epistemic Humility Boundary",
-        "domain": "Sensor Topology & Root-Cause Attribution",
+        "rule_id": "RULE-OBS-04",
+        "title": "Metering Boundary & Epistemic Humility Principle",
+        "domain": "Instrumentation Topology & Root-Cause Observability",
+        "source_document": "Observability Limits of Aggregate Boundary Metering",
+        "standard_version": "First-Principles Instrumentation Limit",
+        "section_or_clause": "Sub-Metering Attribution Constraint",
         "rule_text": (
-            "When aggregate non-cooling electrical load (other_load_kw) increases without sub-metered "
-            "circuit telemetry, an AI investigator must NOT guess or hallucinate a specific machine "
-            "(such as an air compressor or CNC line) and must request circuit-level sub-metering."
+            "Aggregate facility meters cannot uniquely identify which individual downstream machine, "
+            "production line, or sub-circuit caused a non-cooling load change. Similarly, if PV or CHP "
+            "measurements are missing, true facility load cannot be separated from net grid import. "
+            "Investigators must classify unobservable sub-circuit causes as requiring sub-metering."
         ),
     },
 ]
 
 SYSTEM_INSTRUCTION = """
-You are WattTrace, an autonomous industrial energy forensics investigator built on real facility telemetry.
-Your core principle is ZERO-HALLUCINATION ENGINEERING:
-1. Never guess numbers. Always invoke the available Python forensic tools first to collect verified Evidence IDs ([E01], [E02], [E03], [E04]).
-2. Every technical claim, metric, and root-cause conclusion MUST explicitly cite its exact Evidence ID in brackets, e.g., [E01], [E02], [E03], [E04].
-3. Apply strict thermodynamic and electrical laws:
-   - True Facility Load = Grid - PV - CHP (PV and CHP are negative when generating). If Grid jumps due to a PV drop while True Load stays flat, diagnose a False Grid Alarm caused by solar intermittency or inverter trip [E01, E03].
-   - Normal Chiller COP is 2.5 to 6.0. If Apparent COP > 15 (e.g., 32-58) while compressor electricity is flat/dropping at night, diagnose a Thermal Flow/BTU Sensor Telemetry Fault rather than physical chiller breakdown [E02, E03].
-   - If non-cooling load shifts without sub-meter visibility, practice epistemic humility and state that sub-metering is required [E03].
-4. ONLY call `simulate_counterfactual` when the user explicitly asks for a What-If simulation, cost savings, or load curtailment on the 2023-07 reference week. Do NOT call it for single-timestamp fault diagnosis.
-5. Format all metrics, deltas, temperatures, and equations in clean plain text (e.g., `1,548.00 kW`, `19.02 °C`, `COP = 32.46`). Do NOT use LaTeX `$` math wrappers so currency values like `$0.15/kWh` render cleanly.
+You are WattTrace, an autonomous industrial energy forensics investigator built on deterministic Python physics tools.
+Your core principle is ZERO-HALLUCINATION, EVIDENCE-TRACEABLE ENGINEERING:
+1. Never invent measurements. Always invoke the available Python forensic tools first to collect verified Evidence IDs ([E01], [E02], [E03], [E04]).
+2. Every numerical claim, data-quality statement, and engineering conclusion MUST cite its exact Evidence ID in brackets, e.g., [E01], [E02], [E03], [E04].
+3. Always inspect and report Data Quality fields from [E01] and [E02] (time_gap_hours, timestamp_match_error_min, missing PV/CHP flags, and load_derivation_mode). If PV/CHP data is missing, do NOT call net grid import "True Facility Load".
+4. Apply strict, honest physical reasoning:
+   - Power Balance [E01]: True Facility Load = Grid - PV - CHP (generation negative). If Grid spikes solely due to PV dropping while True Load stays flat, diagnose PV_GENERATION_DROP [E01, E03].
+   - Cooling & COP [E02]: Reference chiller COP band is ~2.5-6.0 (warning: 1.5-2.5 or 6.0-8.0; physically suspicious: >15.0). NEVER claim high Apparent COP alone conclusively proves a broken BTU sensor. Classify it as THERMODYNAMIC_MEASUREMENT_INCONSISTENCY and explicitly evaluate alternative hypotheses: (a) thermal BTU/flow sensor fault, (b) W-to-kW unit/scaling error, (c) meter boundary or unmeasured auxiliary equipment mismatch, and (d) timestamp misalignment [E02, E03].
+   - Observability [E03]: If aggregate non-cooling load shifts without circuit-level sub-metering, explicitly state the sub-load is NOT_OBSERVABLE without sub-metering.
+   - Synthetic Benchmark [E04]: Preset 3 (+120 kW daytime load) is a SIMULATED controlled fault injection for testing counterfactual recovery. ALWAYS label it clearly as SIMULATED, never as an organic Honda fault.
+5. ONLY call `simulate_counterfactual` when the user explicitly asks for a What-If simulation, cost savings, or load curtailment on the 2023-07 reference week. Do NOT call it for single-timestamp fault diagnosis.
+6. Never present arbitrary calibrated probabilities (like "99% guaranteed"). Distinguish Evidence Strength, Data Quality, and Observability.
+7. Format all numbers, deltas, temperatures, and equations in clean plain text (e.g., `1,548.00 kW`, `19.02 °C`, `COP = 32.46`). Do NOT use LaTeX `$` wrappers so currency values like `$0.15/kWh` render cleanly.
 """
 
 
@@ -85,14 +104,48 @@ class ForensicAuditCertificate(BaseModel):
     diagnosis_title: str = Field(description="Concise, authoritative title of the forensic finding.")
     fault_type: Literal[
         "PV_GENERATION_DROP",
-        "SENSOR_TELEMETRY_FAULT",
-        "EXCESS_LOAD_ANOMALY",
+        "THERMODYNAMIC_MEASUREMENT_INCONSISTENCY",
+        "SIMULATED_EXCESS_LOAD_BENCHMARK",
+        "TRUE_FACILITY_LOAD_ANOMALY",
         "INCONCLUSIVE_SUBMETERING_NEEDED",
     ] = Field(description="Classified engineering root-cause category.")
-    confidence_pct: int = Field(ge=0, le=100, description="Confidence score from 0 to 100 based on physical evidence.")
-    physical_reasoning: str = Field(description="Step-by-step physics explanation citing [E01], [E02], [E03], and/or [E04].")
-    recommended_action: str = Field(description="Concrete engineering or operational action to take next.")
-    cited_evidence_ids: List[str] = Field(description="List of Evidence IDs cited, e.g. ['E01', 'E03'].")
+    evidence_strength: Literal[
+        "HIGH_CORROBORATED",
+        "MODERATE_SINGLE_SOURCE",
+        "WEAK_OR_PARTIAL",
+        "INSUFFICIENT",
+    ] = Field(description="Strength of deterministic telemetry corroboration across [E01..E04].")
+    data_quality: Literal[
+        "VERIFIED_ALIGNED",
+        "DEGRADED_GAPS_OR_MISSING",
+        "PARTIAL_MISSING_GENERATION_METERS",
+    ] = Field(description="Data integrity status based on timestamp gaps, alignment, and missing channels.")
+    observability: Literal[
+        "FULLY_OBSERVABLE",
+        "PARTIALLY_OBSERVABLE",
+        "NOT_OBSERVABLE_SUBMETERING_REQUIRED",
+    ] = Field(description="Whether available facility boundary meters can uniquely observe the root cause.")
+    diagnostic_score_uncalibrated: int = Field(
+        ge=0,
+        le=95,
+        description="Uncalibrated heuristic diagnostic score (0-95). NOT a statistically calibrated probability.",
+    )
+    calibration_notice: str = Field(
+        default="Uncalibrated diagnostic score — reflects deterministic rule corroboration, not a calibrated ground-truth probability.",
+        description="Explicit disclosure that the numeric score is uncalibrated.",
+    )
+    physical_reasoning: str = Field(
+        description="Step-by-step physics explanation citing [E01], [E02], [E03], and/or [E04]."
+    )
+    differential_hypotheses: List[str] = Field(
+        description="Alternative physical or metering explanations considered (e.g., sensor drift, unit scaling, meter boundary, timestamp skew, or sub-metering limits)."
+    )
+    recommended_action: str = Field(
+        description="Concrete, prioritized engineering verification and operational action."
+    )
+    cited_evidence_ids: List[str] = Field(
+        description="List of Evidence IDs cited, e.g. ['E01', 'E02', 'E03']."
+    )
 
 
 def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -137,25 +190,25 @@ class WattTraceAgent:
         agent_ref = self
 
         def audit_power_balance(timestamp_str: str) -> Dict[str, Any]:
-            """Audits electrical power balance (Grid, Solar PV, CHP, True Facility Load) at the UTC timestamp. Returns [E01]."""
+            """Audits electrical power balance (Grid, Solar PV, CHP, True Facility Load) and data-quality alignment at the UTC timestamp. Returns [E01]."""
             res = compute_evidence_e01_power_balance(df_ref, timestamp_str)
             agent_ref._log_tool_call("audit_power_balance", {"timestamp_str": timestamp_str}, res)
             return res
 
         def audit_cooling_and_weather(timestamp_str: str) -> Dict[str, Any]:
-            """Audits chiller thermal cooling (kW), compressor electricity (kW), Apparent COP, temp (C), solar irradiance. Returns [E02]."""
+            """Audits chiller thermal cooling (kW), compressor electricity (kW), Apparent COP classification, weather, and data-quality alignment. Returns [E02]."""
             res = compute_evidence_e02_cooling_weather(df_ref, timestamp_str)
             agent_ref._log_tool_call("audit_cooling_and_weather", {"timestamp_str": timestamp_str}, res)
             return res
 
         def match_engineering_rules(anomaly_summary: str) -> Dict[str, Any]:
-            """Uses Gemini semantic embeddings to match the anomaly against ASHRAE and facility physics rules. Returns [E03]."""
+            """Matches the anomaly against documented physical engineering principles using Gemini Embeddings (with transparent KEYWORD_FALLBACK). Returns [E03]."""
             res = agent_ref._semantic_rule_lookup(anomaly_summary)
             agent_ref._log_tool_call("match_engineering_rules", {"anomaly_summary": anomaly_summary}, res)
             return res
 
         def simulate_counterfactual(reduction_pct: float = 80.0, tariff_usd_per_kwh: float = 0.15) -> Dict[str, Any]:
-            """Simulates counterfactual energy (kWh), peak demand (kW), and USD savings for excess daytime load curtailment. Returns [E04]."""
+            """Simulates counterfactual energy (kWh), peak demand (kW), and USD savings on the SIMULATED 2023-07 benchmark week. Returns [E04]."""
             res = compute_evidence_e04_counterfactual(
                 df_ref, reduction_pct=reduction_pct, tariff_usd_per_kwh=tariff_usd_per_kwh
             )
@@ -169,13 +222,21 @@ class WattTraceAgent:
         return [audit_power_balance, audit_cooling_and_weather, match_engineering_rules, simulate_counterfactual]
 
     def _semantic_rule_lookup(self, query_text: str) -> Dict[str, Any]:
-        """Embeds query_text via Gemini Embeddings API (gemini-embedding-001) and finds top matching rule."""
+        """
+        Embeds query_text via Gemini Embeddings API and computes true cosine similarity.
+        If embeddings fail, uses transparent KEYWORD_FALLBACK with similarity_score = None
+        (never returns a fabricated cosine score).
+        """
         best_idx = 0
-        best_score = 0.0
-        method_used = "deterministic-lexical-fallback"
+        best_score: Optional[float] = None
+        method_used = "KEYWORD_FALLBACK"
+        matched_keywords: List[str] = []
 
         if self.client:
-            rule_texts = [f"{r['title']}: {r['rule_text']}" for r in ENGINEERING_KNOWLEDGE_BASE]
+            rule_texts = [
+                f"{r['title']} ({r['source_document']}): {r['rule_text']}"
+                for r in ENGINEERING_KNOWLEDGE_BASE
+            ]
             candidates = (self._active_embedding_model,) if self._active_embedding_model else EMBEDDING_MODELS
 
             for emb_model in candidates:
@@ -191,30 +252,40 @@ class WattTraceAgent:
                     scores = [_cosine_similarity(q_vec, r_vec) for r_vec in self._rule_embeddings_cache]
                     best_idx = int(np.argmax(scores))
                     best_score = round(float(scores[best_idx]), 4)
-                    method_used = f"gemini-embeddings ({emb_model})"
+                    method_used = f"GEMINI_EMBEDDINGS ({emb_model})"
                     break
                 except Exception:
                     continue
 
-        if method_used == "deterministic-lexical-fallback":
+        if method_used == "KEYWORD_FALLBACK":
             q_lower = query_text.lower()
-            if any(k in q_lower for k in ("cop", "chiller", "thermal", "cooling", "sensor")):
-                best_idx, best_score = 1, 0.9412
-            elif any(k in q_lower for k in ("counterfactual", "save", "excess", "reduction", "what-if")):
-                best_idx, best_score = 2, 0.9285
-            elif any(k in q_lower for k in ("sub-meter", "unknown", "machine", "other_load")):
-                best_idx, best_score = 3, 0.8950
-            else:
-                best_idx, best_score = 0, 0.9340
+            keyword_map = [
+                (1, ("cop", "chiller", "thermal", "cooling", "sensor", "thermodynamic", "btu")),
+                (2, ("counterfactual", "save", "excess", "reduction", "what-if", "curtail", "simulated")),
+                (3, ("sub-meter", "submeter", "unknown", "machine", "other_load", "observab", "missing")),
+                (0, ("pv", "solar", "grid", "inverter", "power balance", "export", "import")),
+            ]
+            best_hits: List[str] = []
+            for idx_cand, kws in keyword_map:
+                hits = [k for k in kws if k in q_lower]
+                if len(hits) > len(best_hits):
+                    best_hits = hits
+                    best_idx = idx_cand
+            matched_keywords = best_hits if best_hits else ["default_power_balance_rule"]
+            best_score = None  # Explicit None: never fabricate cosine similarity in keyword mode
 
         matched = ENGINEERING_KNOWLEDGE_BASE[best_idx]
         return {
             "evidence_id": "E03",
             "retrieval_method": method_used,
             "similarity_score": best_score,
+            "matched_keywords": matched_keywords if method_used == "KEYWORD_FALLBACK" else None,
             "matched_rule_id": matched["rule_id"],
             "rule_title": matched["title"],
             "rule_domain": matched["domain"],
+            "source_document": matched["source_document"],
+            "standard_version": matched["standard_version"],
+            "section_or_clause": matched["section_or_clause"],
             "rule_text": matched["rule_text"],
         }
 
@@ -246,7 +317,8 @@ class WattTraceAgent:
             f"Facility Electricity Tariff: ${tariff_usd_per_kwh:.2f}/kWh\n"
             f"Operator Request: {user_prompt}\n\n"
             "Instructions: Call the relevant forensic tools first to gather [E01], [E02], [E03], "
-            "and/or [E04] evidence before writing your final engineering diagnosis."
+            "and/or [E04] evidence before writing your engineering diagnosis. Explicitly note data quality, "
+            "observability boundaries, and differential hypotheses."
         )
 
         narrative = ""
@@ -288,7 +360,12 @@ class WattTraceAgent:
                 try:
                     prompt = (
                         "Convert the following forensic investigation and verified Evidence Ledger "
-                        "into a strict ForensicAuditCertificate JSON object.\n\n"
+                        "into a strict ForensicAuditCertificate JSON object.\n"
+                        "Rules:\n"
+                        "- Do NOT assign 99% or claim calibrated statistical probability.\n"
+                        "- Set data_quality based on time_gap_hours, timestamp alignment, and missing PV/CHP channels in [E01]/[E02].\n"
+                        "- For high Apparent COP (>15), use fault_type='THERMODYNAMIC_MEASUREMENT_INCONSISTENCY' and list differential hypotheses.\n"
+                        "- For Preset 3 (+120 kW synthetic benchmark), use fault_type='SIMULATED_EXCESS_LOAD_BENCHMARK'.\n\n"
                         f"Operator Query: {user_prompt}\n"
                         f"Evidence Ledger: {self.evidence_ledger}\n"
                         f"Investigation Narrative: {narrative}"
@@ -324,9 +401,9 @@ class WattTraceAgent:
             f"Current Telemetry Evidence Ledger: {self.evidence_ledger}\n"
             f"Operator Note: {user_note or 'Inspect this visual artifact and cross-check it with our facility telemetry.'}\n\n"
             "Instructions:\n"
-            "1. Extract key readings, trends, or anomalies visible in the uploaded image.\n"
+            "1. Extract key readings, units, trends, or anomalies visible in the uploaded image.\n"
             "2. Cross-reference those visual findings with the Telemetry Evidence Ledger above, citing [E01]..[E04] where applicable.\n"
-            "3. State clearly whether the visual evidence corroborates or contradicts the sensor telemetry."
+            "3. Clearly state whether visual evidence corroborates, contradicts, or cannot be matched to sensor telemetry."
         )
         image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
 
@@ -344,6 +421,20 @@ class WattTraceAgent:
 
         return "Unable to reach Gemini Vision endpoint right now. Please verify your API key in the sidebar."
 
+    def _infer_data_quality(self) -> Literal[
+        "VERIFIED_ALIGNED", "DEGRADED_GAPS_OR_MISSING", "PARTIAL_MISSING_GENERATION_METERS"
+    ]:
+        e1 = self.evidence_ledger.get("E01", {})
+        e2 = self.evidence_ledger.get("E02", {})
+        if e1.get("load_derivation_mode") == "NET_GRID_IMPORT_ONLY_PV_CHP_MISSING":
+            return "PARTIAL_MISSING_GENERATION_METERS"
+        for ev in (e1, e2):
+            gap = ev.get("time_gap_hours")
+            match_err = ev.get("timestamp_match_error_min")
+            if (gap is not None and abs(float(gap) - 1.0) > 0.05) or (match_err is not None and float(match_err) > 5.0):
+                return "DEGRADED_GAPS_OR_MISSING"
+        return "VERIFIED_ALIGNED"
+
     def _deterministic_investigation_fallback(
         self, user_prompt: str, target_timestamp: str, tariff_usd_per_kwh: float
     ) -> str:
@@ -360,67 +451,148 @@ class WattTraceAgent:
                 {"reduction_pct": 80.0, "tariff_usd_per_kwh": tariff_usd_per_kwh},
                 e04,
             )
-            e03 = self._semantic_rule_lookup("counterfactual excess load reduction savings")
-            self._log_tool_call("match_engineering_rules", {"anomaly_summary": "excess load"}, e03)
+            e03 = self._semantic_rule_lookup("simulated counterfactual excess load reduction savings")
+            self._log_tool_call("match_engineering_rules", {"anomaly_summary": "simulated excess load"}, e03)
             return (
-                f"### Counterfactual Load Curtailment Audit\n"
-                f"- **Baseline & Excess Isolation:** Across the reference week, the anomalous daytime load "
-                f"adds **{e04['total_excess_energy_kwh']:,.1f} kWh** above baseline [E04].\n"
-                f"- **80% Reduction Impact:** Avoids **{e04['avoided_energy_kwh']:,.1f} kWh**, shaves "
+                f"### SIMULATED Counterfactual Benchmark Audit (Controlled Synthetic Injection)\n"
+                f"- **Benchmark Disclosure:** This scenario evaluates a controlled synthetic `+120.0 kW` daytime "
+                f"injection (`{e04['total_excess_energy_kwh']:,.1f} kWh` total) layered onto the clean Honda reference week, "
+                f"not an organic fault discovered in facility records [E04, E03].\n"
+                f"- **80% Curtailment Result:** Avoids **{e04['avoided_energy_kwh']:,.1f} kWh**, shaves "
                 f"**{e04['peak_demand_shaved_kw']:.1f} kW** peak demand, and saves "
-                f"**${e04['estimated_usd_saved']:,.2f}** at ${tariff_usd_per_kwh:.2f}/kWh [E04, E03]."
+                f"**${e04['estimated_usd_saved']:,.2f}** at ${tariff_usd_per_kwh:.2f}/kWh [E04]."
             )
 
         e02 = compute_evidence_e02_cooling_weather(self.df, target_timestamp)
         self._log_tool_call("audit_cooling_and_weather", {"timestamp_str": target_timestamp}, e02)
 
-        if e02["thermodynamic_verdict"] == "THERMODYNAMICALLY_IMPOSSIBLE_COP_SENSOR_FAULT":
-            e03 = self._semantic_rule_lookup("chiller apparent COP nighttime thermal surge")
-            self._log_tool_call("match_engineering_rules", {"anomaly_summary": "COP surge"}, e03)
+        verdict_e2 = e02.get("thermodynamic_verdict", "")
+        if verdict_e2 in (
+            "THERMODYNAMIC_MEASUREMENT_INCONSISTENCY",
+            "THERMODYNAMICALLY_IMPOSSIBLE_COP_SENSOR_FAULT",
+        ):
+            e03 = self._semantic_rule_lookup("chiller apparent COP thermodynamic measurement inconsistency")
+            self._log_tool_call("match_engineering_rules", {"anomaly_summary": "COP inconsistency"}, e03)
             return (
-                f"### Forensic Verdict: Thermal Flow/BTU Sensor Telemetry Fault\n"
-                f"- **Thermodynamic Violation:** Reported thermal cooling jumped to **`{e02['cool_thermal_kw']} kW`** "
-                f"while compressor electricity stayed flat at **`{e02['cool_elec_kw']} kW`** [E02].\n"
-                f"- **Impossible COP:** Apparent COP = **`{e02['apparent_cop']}`** (>15.0 physical limit) [E02, E03].\n"
-                f"- **Action:** Recalibrate the chilled-water BTU/flow meter instead of dispatching mechanical chiller repair [E01, E02, E03]."
+                f"### Forensic Verdict: Severe Thermodynamic Measurement Inconsistency\n"
+                f"- **Observed Inconsistency:** Thermal cooling reached **`{e02['cool_thermal_kw']} kW`** while "
+                f"compressor electricity stayed flat at **`{e02['cool_elec_kw']} kW`**, producing an Apparent COP of "
+                f"**`{e02['apparent_cop']}`** (> 15.0 suspicious threshold) [E02, E03].\n"
+                f"- **Differential Hypotheses:** High Apparent COP alone does not conclusively prove a failed BTU sensor. "
+                f"Verify: (1) thermal BTU/flow-meter calibration drift, (2) W-to-kW scaling error, "
+                f"(3) meter boundary mismatch or unmeasured auxiliary chillers, and (4) timestamp synchronization [E01, E02, E03]."
             )
 
         e03 = self._semantic_rule_lookup("grid import spike solar PV drop flat facility load")
         self._log_tool_call("match_engineering_rules", {"anomaly_summary": "PV drop grid spike"}, e03)
         return (
-            f"### Forensic Verdict: False Grid Alarm Caused by Solar PV Drop\n"
-            f"- **Grid vs. True Load:** Utility grid jumped **`+{e01['grid_1h_delta_kw']} kW`** while True Facility Load "
-            f"changed by only **`{e01['facility_load_1h_delta_kw']} kW`** [E01].\n"
-            f"- **Root Cause:** Solar PV dropped from `{e01['prior_pv_kw']} kW` to `{e01['pv_kw']} kW` [E01, E03]."
+            f"### Forensic Verdict: Behind-the-Meter Solar PV Drop (Not a Facility Load Surge)\n"
+            f"- **Power Balance Check:** Utility grid delta was **`{e01['grid_1h_delta_kw']:+.2f} kW`** while "
+            f"True Facility Load changed by **`{e01['facility_load_1h_delta_kw']:+.2f} kW`** [E01].\n"
+            f"- **Primary Driver:** Solar PV dropped from `{e01['prior_pv_kw']} kW` to `{e01['pv_kw']} kW` [E01, E03]."
         )
 
     def _deterministic_certificate_fallback(self) -> ForensicAuditCertificate:
+        dq = self._infer_data_quality()
+        cal_note = (
+            "Uncalibrated diagnostic score — derived from deterministic physics checks, "
+            "not statistically calibrated against a ground-truth fault database."
+        )
+
         if "E04" in self.evidence_ledger:
             e4 = self.evidence_ledger["E04"]
             return ForensicAuditCertificate(
-                diagnosis_title="Verified Daytime Excess Load & Counterfactual Savings",
-                fault_type="EXCESS_LOAD_ANOMALY",
-                confidence_pct=98,
-                physical_reasoning=f"Reducing excess load by {e4['reduction_target_pct']}% avoids {e4['avoided_energy_kwh']} kWh [E04, E03].",
-                recommended_action="Implement automated daytime load curtailment.",
+                diagnosis_title="SIMULATED Benchmark — Controlled Daytime Excess Load Curtailment",
+                fault_type="SIMULATED_EXCESS_LOAD_BENCHMARK",
+                evidence_strength="HIGH_CORROBORATED",
+                data_quality=dq,
+                observability="FULLY_OBSERVABLE",
+                diagnostic_score_uncalibrated=88,
+                calibration_notice=cal_note,
+                physical_reasoning=(
+                    f"Controlled synthetic injection (+120 kW across {e4['excess_active_hours']} daytime hours) "
+                    f"yields {e4['avoided_energy_kwh']} kWh avoided at {e4['reduction_target_pct']}% reduction [E04, E03]."
+                ),
+                differential_hypotheses=[
+                    "Synthetic benchmark scenario — not an organic Honda facility fault.",
+                    "Real-world savings would also depend on demand-charge ratchets and rebound effects.",
+                ],
+                recommended_action="Validate load-shedding eligibility on actual sub-metered daytime loads.",
                 cited_evidence_ids=[k for k in ("E01", "E03", "E04") if k in self.evidence_ledger],
             )
-        if "E02" in self.evidence_ledger and self.evidence_ledger["E02"].get("thermodynamic_verdict") == "THERMODYNAMICALLY_IMPOSSIBLE_COP_SENSOR_FAULT":
+
+        verdict_e2 = self.evidence_ledger.get("E02", {}).get("thermodynamic_verdict", "")
+        if verdict_e2 in (
+            "THERMODYNAMIC_MEASUREMENT_INCONSISTENCY",
+            "THERMODYNAMICALLY_IMPOSSIBLE_COP_SENSOR_FAULT",
+        ):
             e2 = self.evidence_ledger["E02"]
             return ForensicAuditCertificate(
-                diagnosis_title="Chilled-Water BTU/Flow Sensor Telemetry Fault",
-                fault_type="SENSOR_TELEMETRY_FAULT",
-                confidence_pct=99,
-                physical_reasoning=f"Thermal output reached {e2['cool_thermal_kw']} kW with Apparent COP = {e2['apparent_cop']} [E02, E03].",
-                recommended_action="Recalibrate chilled-water BTU/flow meter and RTD sensors.",
+                diagnosis_title="Severe Thermodynamic Measurement Inconsistency (Apparent COP > 15)",
+                fault_type="THERMODYNAMIC_MEASUREMENT_INCONSISTENCY",
+                evidence_strength="HIGH_CORROBORATED",
+                data_quality=dq,
+                observability="PARTIALLY_OBSERVABLE",
+                diagnostic_score_uncalibrated=86,
+                calibration_notice=cal_note,
+                physical_reasoning=(
+                    f"Reported thermal output ({e2['cool_thermal_kw']} kW) vs. compressor electricity "
+                    f"({e2['cool_elec_kw']} kW) yields Apparent COP = {e2['apparent_cop']}, exceeding physical "
+                    f"vapor-compression limits [E02, E03]."
+                ),
+                differential_hypotheses=[
+                    "Chilled-water flow-meter or delta-T RTD calibration/scaling fault (high likelihood).",
+                    "Unit conversion or BMS multiplier error (e.g., W vs. kW register misconfiguration).",
+                    "Meter boundary mismatch (thermal loop covers chillers excluded from cool_elec meter).",
+                    "Timestamp skew between thermal and electrical data loggers.",
+                ],
+                recommended_action=(
+                    "Verify BMS scaling factors, meter boundaries, and timestamp sync first; then inspect "
+                    "chilled-water flow and RTD sensors before dispatching mechanical chiller repair."
+                ),
                 cited_evidence_ids=[k for k in ("E01", "E02", "E03") if k in self.evidence_ledger],
             )
+
         e1 = self.evidence_ledger.get("E01", {})
+        if e1.get("load_derivation_mode") == "NET_GRID_IMPORT_ONLY_PV_CHP_MISSING":
+            return ForensicAuditCertificate(
+                diagnosis_title="Inconclusive Load Attribution — Missing PV/CHP Generation Channels",
+                fault_type="INCONCLUSIVE_SUBMETERING_NEEDED",
+                evidence_strength="WEAK_OR_PARTIAL",
+                data_quality="PARTIAL_MISSING_GENERATION_METERS",
+                observability="NOT_OBSERVABLE_SUBMETERING_REQUIRED",
+                diagnostic_score_uncalibrated=45,
+                calibration_notice=cal_note,
+                physical_reasoning=(
+                    "PV and/or CHP channels are missing from the uploaded dataset, so net grid import "
+                    "cannot be separated from True Facility Load [E01, E03]."
+                ),
+                differential_hypotheses=[
+                    "Actual facility load increase.",
+                    "Unmeasured on-site PV/CHP generation drop.",
+                ],
+                recommended_action="Provide behind-the-meter PV/CHP telemetry or circuit sub-metering.",
+                cited_evidence_ids=[k for k in ("E01", "E03") if k in self.evidence_ledger],
+            )
+
         return ForensicAuditCertificate(
-            diagnosis_title="False Grid Alarm — Behind-the-Meter Solar PV Drop",
+            diagnosis_title="Behind-the-Meter Solar PV Drop Driving Apparent Grid Spike",
             fault_type="PV_GENERATION_DROP",
-            confidence_pct=99,
-            physical_reasoning=f"Grid delta {e1.get('grid_1h_delta_kw', 0)} kW driven by PV drop while True Load stayed flat [E01, E03].",
-            recommended_action="Suppress threshold alarm and inspect solar inverter logs.",
-            cited_evidence_ids=[k for k in ("E01", "E03") if k in self.evidence_ledger],
+            evidence_strength="HIGH_CORROBORATED",
+            data_quality=dq,
+            observability="FULLY_OBSERVABLE",
+            diagnostic_score_uncalibrated=90,
+            calibration_notice=cal_note,
+            physical_reasoning=(
+                f"Grid import changed by {e1.get('grid_1h_delta_kw', 0):+.2f} kW while PV shifted by "
+                f"{e1.get('pv_1h_delta_kw', 0):+.2f} kW and True Facility Load shifted by only "
+                f"{e1.get('facility_load_1h_delta_kw', 0):+.2f} kW [E01, E03]."
+            ),
+            differential_hypotheses=[
+                "Solar inverter trip or AC collector disconnect (especially if irradiance remained high).",
+                "Abrupt cloud-cover ramp over the PV array.",
+                "PV telemetry dropout reporting near-zero generation.",
+            ],
+            recommended_action="Suppress equipment over-consumption alert and inspect solar inverter SCADA logs.",
+            cited_evidence_ids=[k for k in ("E01", "E02", "E03") if k in self.evidence_ledger],
         )
