@@ -1,0 +1,7 @@
+google-genai
+streamlit
+plotly
+pandas
+numpy
+pydantic
+python-dotenv
