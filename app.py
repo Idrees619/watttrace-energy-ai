@@ -1,4 +1,5 @@
 import datetime
+import html
 import json
 import os
 from pathlib import Path
@@ -856,6 +857,9 @@ if "active_api_key" not in st.session_state:
     st.session_state.active_api_key = _get_default_api_key()
 if "active_dataset_key" not in st.session_state:
     st.session_state.active_dataset_key = "honda_default"
+if "investigation_count" not in st.session_state:
+    st.session_state.investigation_count = 0
+MAX_INVESTIGATIONS_PER_SESSION = 10
 
 # ----------------------------------------------------------------------
 # SIDEBAR: BRAND IDENTITY, CONTROL PANEL, CSV UPLOADER & MULTIMODAL VISION
@@ -868,13 +872,8 @@ with st.sidebar:
     st.markdown('<div class="gemini-pill">✦ Powered by Google Gemini</div>', unsafe_allow_html=True)
     st.divider()
 
-    override_key = st.text_input(
-        "Backup Gemini API Key (Override)",
-        value="",
-        type="password",
-        placeholder="Uses .env / Cloud secret by default",
-    )
-    effective_api_key = override_key.strip() if override_key.strip() else _get_default_api_key()
+    # API key is server-side only (Streamlit secrets / environment). Never ask visitors for a key.
+    effective_api_key = _get_default_api_key()
 
     tariff_usd = st.number_input("Utility Tariff (USD / kWh)", min_value=0.01, max_value=2.00, value=0.15, step=0.01)
 
@@ -891,14 +890,19 @@ with st.sidebar:
         mime="text/csv",
         use_container_width=True,
     )
+    st.caption(
+        "Privacy: your CSV is processed on the app server for this session only and is not stored by WattTrace. "
+        "If you run a Gemini investigation, numeric evidence summaries and your prompt are sent to Google Gemini; "
+        "your full CSV file is not sent. Do not upload data you are not authorised to share."
+    )
     uploaded_csv = st.file_uploader("Upload Your Facility CSV", type=["csv"])
     if uploaded_csv is not None:
         try:
             custom_df = parse_uploaded_facility_csv(uploaded_csv)
             df = custom_df
             active_dataset_key = f"csv::{uploaded_csv.name}::{len(custom_df)}"
-            active_dataset_label = f"CUSTOM UPLOAD: {uploaded_csv.name.upper()}"
-            st.success(f"Loaded {len(custom_df)} intervals from {uploaded_csv.name}")
+            active_dataset_label = f"CUSTOM UPLOAD: {html.escape(uploaded_csv.name.upper())}"
+            st.success(f"Loaded {len(custom_df)} intervals from {html.escape(uploaded_csv.name)}")
         except Exception as csv_err:
             st.error(f"CSV Format Error: {csv_err}")
 
@@ -928,9 +932,14 @@ with st.sidebar:
 
     st.divider()
     st.markdown("**Multimodal Vision Inspector**")
+    st.caption(
+        "Privacy: images you submit for vision cross-check are sent in full to Google Gemini Vision. "
+        "Redact account numbers and other sensitive details first."
+    )
     uploaded_img = st.file_uploader("Upload Chart, Meter Photo, or Utility Bill", type=["png", "jpg", "jpeg"])
+    vision_consent = st.checkbox("I consent to sending this image to Google Gemini Vision for analysis.")
     vision_note = st.text_input("Inspection Directive", placeholder="Cross-check meter with active telemetry")
-    if uploaded_img is not None and st.button("Run Vision Cross-Check", use_container_width=True):
+    if uploaded_img is not None and vision_consent and st.button("Run Vision Cross-Check", use_container_width=True):
         with st.spinner("Analyzing visual artifact against telemetry ledger..."):
             ts_ctx = (
                 SCENARIO_PRESETS.get(st.session_state.active_mode, {}).get("target_timestamp")
@@ -1103,7 +1112,10 @@ run_col, _ = st.columns([1.2, 3])
 with run_col:
     run_clicked = st.button("Run Forensic Investigation", type="primary", use_container_width=True)
 
-if run_clicked:
+if run_clicked and st.session_state.investigation_count >= MAX_INVESTIGATIONS_PER_SESSION:
+    st.warning("Session investigation limit reached. Please start a new session or contact the owner for a full audit.")
+elif run_clicked:
+    st.session_state.investigation_count += 1
     with st.status("Executing Deterministic Physics Tools & Cross-Evidence Reasoning...", expanded=True) as status:
         res = st.session_state.agent_instance.investigate(
             user_prompt=prompt_input,

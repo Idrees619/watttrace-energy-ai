@@ -3,10 +3,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-# Cloud-ready data directory: checks ./data inside repo first, falls back to local Windows path
-_REPO_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
-_LOCAL_DATA_DIR = r"C:\Users\admin\Downloads\reduced_data\reduced_data\1h"
-DATA_DIR = _REPO_DATA_DIR if os.path.exists(os.path.join(_REPO_DATA_DIR, "electricity_P.csv.gz")) else _LOCAL_DATA_DIR
+# Reference dataset bundled with the repository (see README for source and citation).
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 SIGN_CONVENTION = (
     "Grid import > 0 (export < 0); behind-the-meter PV and CHP generation < 0; "
